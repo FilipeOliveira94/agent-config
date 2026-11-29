@@ -67,7 +67,7 @@ What a change records:
 | Rating note | `start` and `finish` | Why a rating was set or raised |
 | Status and outcome | `start` and sync | planning → pr_open → merged or closed. A draft PR stays in_progress until it is marked ready. Outcome: clean merge, merged after rework, open, dropped |
 | Code lines, doc lines, measured size | Sync | Lines added outside docs, lockfiles, generated files and binaries, on the Sm/Md/Lg scale, to check the seen size |
-| Commits after opening, feedback rounds | Sync; `feedback` lines in the PR text | Rework once the PR was up for review. A commit counts by its author date, so a rebase alone adds none |
+| Commits after opening, feedback rounds | Sync; `feedback` lines in the PR text | Rework once the PR was up for review. A commit counts by its author date, so a rebase alone adds none, and a merge commit (catching up with `main`) never counts |
 | CI, mergeable, conflicted | Sync | Red checks and conflicts on open PRs. Conflicted stays set once a sync saw a conflict |
 | Edited paths | Sync | `brief` shows them for open and draft PRs, so an overlap shows before planning |
 | Questions by reason | `finish`, from the PR text | Why work stopped for Filipe: decision, context, access, correction, blocked |
