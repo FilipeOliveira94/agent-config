@@ -48,6 +48,14 @@ With your first reads of the issue, run `change-ledger start --issue <ID> --titl
 
 Read the issue, the acceptance, the rating, the project status (`PROJECT_STATUS.md`/`ROADMAP.md`) and the "Agent workflow" section of `AGENTS.md`, without changing files. If the project has no such section, stop and ask Filipe to define it ("Profiles" in `workflow.md`). Define scope, out of scope, approach, risks and what a person can do once it is done.
 
+Answer each item that applies, one line each in the plan; skip the rest:
+- Delivered vs verified: what the PR delivers, and what waits on a deploy, a setting or a post-merge check, and how that check is recorded.
+- Untrusted or edge inputs (parsers, guards, URL fetchers, rendered Markdown): the fixtures written first, including wrappers, odd schemes and escapes.
+- Failure paths: the test asserts that the path fired (rows read, retry logged, process killed), not only that the run ended.
+- Secrets: where a new secret lives and whether startup refuses without it.
+- Access and exposure: who reaches the service from where, and which test hooks or debug switches must stay local-only.
+- Size: check `git diff --numstat` in the same command as the first full test run, and raise the rating if the change is past its size.
+
 When the roadmap has no rating, the plan gives one, and `finish` records it with `--risk` and `--size`. A rating raised along the way also gets `--rating-note "<why>"`.
 
 The roadmap changes only at a phase's start and end ("Size and risk" in `workflow.md`):
