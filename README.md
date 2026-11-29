@@ -46,7 +46,7 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 
 | Command | What it does |
 | --- | --- |
-| `start` | Records a change when the work begins, creates its PR text file in the checkout's git folder, and prints the brief |
+| `start` | Records a change when the work begins, creates its PR text file in the checkout's git folder, prints the dev's model and effort (with a warning when a Hi or Lg change runs below high), and prints the brief |
 | `finish` | When the PR opens, and after each feedback round: records what the PR text lists under "Questions and decisions", the summary (the first paragraph of its Summary) and the seen rating, then prints the PR's CI and conflicts. A second run brings the record in line with the section: lines already recorded keep their time, lessons keep their number, and what `log` wrote stays. When the file is gone, it reads the PR text from GitHub |
 | `brief` | What `start` prints for the repo in the working directory: open PRs with CI, conflicts, merge order and edited files; work in progress, with changes idle for 3 days flagged; open lessons; last 30 days. Syncs that project first |
 | `set`, `log`, `lesson` | Corrections: one field, or one event. An event added with `log` counts on top of the PR text, so never log a line the PR text already lists. `lesson` also lists lessons and marks one applied or dropped |

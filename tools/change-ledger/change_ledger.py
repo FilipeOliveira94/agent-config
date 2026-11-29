@@ -1521,6 +1521,26 @@ def change_line(row) -> str:
 
 # ---------------------------------------------------------------- commands
 
+LOW_EFFORTS = ("low", "medium")  # below the high that a Hi or Lg rating wants
+
+
+def dev_lines(row, model: str | None, effort: str | None) -> list[str]:
+    """What `start` prints about the dev: the session's model and effort against the change's rating (from
+    v_changes, so the roadmap's when the ledger has none), and a warning when a Hi or Lg change runs below
+    high. Only this session's effort warns: a stored one may be an earlier session's, and an unknown one is
+    no mismatch."""
+    shown_model = model or (f"{row['model']} (stored)" if row["model"] else "model unknown")
+    shown_effort = (f"effort {effort}" if effort
+                    else f"effort {row['effort']} (stored)" if row["effort"] else "effort unknown")
+    risk, size = row["risk_expected"], row["size_expected"]
+    lines = [f"Dev: {shown_model} · {shown_effort} · rating {risk or '-'}/{size or '-'}"]
+    reasons = [reason for reason, hit in (("Hi risk", risk == "Hi"), ("Lg size", size == "Lg")) if hit]
+    if reasons and effort and effort.strip().lower() in LOW_EFFORTS:
+        lines.append(f"WARNING: {' and '.join(reasons)} on effort {effort}; the rating wants high. "
+                     "Say so at the top of the plan; Filipe decides any switch.")
+    return lines
+
+
 def validated(value: str | None, allowed: tuple, flag: str) -> str | None:
     if value is None:
         return None
@@ -1577,6 +1597,7 @@ def cmd_start(args) -> None:
         con.commit()
         cid, headline = cur.lastrowid, change_line(get_change(con, cur.lastrowid))
     print(headline)
+    print("\n".join(dev_lines(con.execute("SELECT * FROM v_changes WHERE id = ?", (cid,)).fetchone(), model, effort)))
     notes = notes_file(info[2], cid) if info else None
     if notes:
         if not notes.exists():

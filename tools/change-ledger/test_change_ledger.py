@@ -264,9 +264,10 @@ class Flow(unittest.TestCase):
         (self.repo / "AGENTS.md").write_text(AGENTS)
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
         self.env = {k: os.environ.get(k) for k in ("CHANGE_LEDGER_DB", "CHANGE_LEDGER_ROOTS", "CHANGE_LEDGER_OWNERS",
-                                                   "T3CODE_THREAD_ID", "CLAUDE_EFFORT")}
+                                                   "T3CODE_THREAD_ID", "CLAUDE_EFFORT", "ANTHROPIC_MODEL")}
         os.environ.update({"CHANGE_LEDGER_DB": str(root / "ledger.db"), "CHANGE_LEDGER_ROOTS": str(root),
                            "CHANGE_LEDGER_OWNERS": "acme", "T3CODE_THREAD_ID": "thread-1", "CLAUDE_EFFORT": "medium"})
+        os.environ.pop("ANTHROPIC_MODEL", None)
         self.cwd = os.getcwd()
         os.chdir(self.repo)
         self.fake = FakeGh()
@@ -694,6 +695,41 @@ class Flow(unittest.TestCase):
                          ("agent", "thread-1", "medium", "m-1", "Lo", "P1-04"))
         self.assertIn("already open", self.run_cli("start", "--title", "Password reset"))
         self.assertEqual(len(self.query("SELECT id FROM changes")), 1)
+
+    def test_start_prints_the_dev_line_and_warns_on_hi_or_lg_below_high(self):
+        def start(*extra, new=True):
+            return self.run_cli("start", "--title", "Work", "--model", "m-1", *extra, *(("--new",) if new else ()))
+
+        out = start("--risk", "Hi", "--size", "Sm")  # $CLAUDE_EFFORT is medium
+        self.assertIn("Dev: m-1 · effort medium · rating Hi/Sm", out)
+        self.assertIn("WARNING: Hi risk on effort medium; the rating wants high.", out)
+        self.assertIn("Filipe decides any switch", out)
+        self.assertIn("WARNING: Lg size on effort low;", start("--risk", "Lo", "--size", "Lg", "--effort", "low"))
+        for effort in ("high", "xhigh", "max"):
+            out = start("--risk", "Hi", "--size", "Lg", "--effort", effort)
+            self.assertIn(f"Dev: m-1 · effort {effort} · rating Hi/Lg", out)
+            self.assertNotIn("WARNING", out)  # also: --effort wins over $CLAUDE_EFFORT=medium
+        self.assertNotIn("WARNING", start("--risk", "Med", "--size", "Md"))
+        out = start()
+        self.assertIn("Dev: m-1 · effort medium · rating -/-", out)
+        self.assertNotIn("WARNING", out)
+
+    def test_start_warns_only_on_the_current_sessions_effort(self):
+        self.run_cli("start", "--issue", "P1-04", "--title", "Reset", "--risk", "Hi", "--size", "Sm")
+        os.environ.pop("CLAUDE_EFFORT")
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Reset")  # reopened in a later session
+        self.assertIn("already open", out)
+        self.assertIn("effort medium (stored) · rating Hi/Sm", out)
+        self.assertNotIn("WARNING", out)
+        out = self.run_cli("start", "--title", "Other", "--risk", "Hi", "--new")
+        self.assertIn("Dev: model unknown · effort unknown · rating Hi/-", out)
+        self.assertNotIn("WARNING", out)
+
+    def test_start_warns_on_a_hi_rating_from_the_roadmap(self):
+        self.fake.files["ROADMAP.md"] = ROADMAP.replace("| Lo/- | Sm/- | Not started", "| Hi/- | Sm/- | Not started")
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset")
+        self.assertIn("rating Hi/Sm", out)
+        self.assertIn("WARNING: Hi risk on effort medium;", out)
 
     def test_report_escapes_the_payload(self):
         self.run_cli("start", "--title", "</script><b>x</b> & more")

@@ -66,7 +66,7 @@ Every issue carries two ratings. Size is how much work it is; Risk is how costly
 - A change that is only docs or text skips `code-reviewer`, in every project. A project's "Skip review" line adds kinds of PR that skip all gates.
 - Profile `solo` uses the Plan and effort columns and skips the review gates.
 - A project whose plans stop on fewer ratings says so in a `**Plan stops:**` line of its "Agent workflow" block, naming each rating with its axis ("Hi risk or Lg size"); text after the first ";" and anything after "not", "except" or "unless" is commentary. `po-reviewer` on the plan runs only when the plan stops; an issue that skips the stop keeps every other gate in its row, including `po-reviewer` on the finished branch. `change-ledger finish` reads that line to decide whether a "plan approved" line is due. Without the line, the Plan column above holds.
-- The thread effort is set when the thread starts (Model policy). If the dev finds itself on medium for a Hi or Lg issue, it says so at the top of the plan.
+- The thread effort is set when the thread starts (Model policy). `change-ledger start` prints the dev's model and effort in a `Dev:` line and warns when a Hi or Lg change runs below high; on that warning the dev says so at the top of the plan. Without the warning, the dev never asks Filipe to confirm its effort.
 - Approval arrives in the same thread, sometimes with adjustments. Apply them before implementing.
 
 ## Profiles
@@ -87,7 +87,7 @@ Every change (a PR, or work meant to become one) has a row in the change ledger:
 
 - Global reviewers live in agent-config's `claude/agents/` and are linked into `~/.claude/agents/`.
 - A project's extra reviewers are subagent files in its own `.claude/agents/`, committed with the repo. The "Agent workflow" block names each one and when it runs. Every project uses the global `code-reviewer`; a project's own must-check items (aconta's hard-rule checklist, for example) go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item. Do not add a project copy of a global reviewer.
-- Review the finished branch, not each edit. Fix every critical issue and every NOT MET criterion, then run that reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan.
+- Review the finished branch, not each edit. Fix every critical issue and every NOT MET criterion, then run that reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan. Stop and report too when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), and ask for Fable by naming that trigger.
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
 - Show `po-reviewer`'s verdict with the plan. Put each reviewer's final verdict in the PR description.
 - Reviewers always run on Sonnet 5.5. Never override their model with the Agent tool's `model` parameter.
@@ -98,10 +98,11 @@ Every change (a PR, or work meant to become one) has a row in the change ledger:
 | --- | --- | --- |
 | Opus 5.5, medium effort | Default for plans and implementation | Set when the thread starts |
 | Opus 5.5, high effort | Issues rated Hi risk or Lg size | Set when the thread starts, from the rating |
-| Fable 5.2, high effort | Opus is stuck: the same blocking finding after 2 fix rounds, Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev asks |
+| Fable 5.2, high effort | Opus is stuck: the same blocking finding after 2 fix rounds, `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev asks |
 | Sonnet 5.5 | Reviewer subagents | Fixed in their frontmatter |
 
 - The dev never switches its model or effort by itself. Every switch makes the next request re-read the whole conversation without the prompt cache, and the dev cannot tell in advance whether a cheaper setting would win that back. When a switch looks useful (the rating rose to Hi or Lg on a medium thread, or a Fable trigger fired), the dev says so. A switch happens only when Filipe decides it; the dev may then carry it out.
+- Filipe may set an effort above the rating's (high or max) by hand, for example to spend end-of-week credits. That is allowed, not drift, and the dev does not flag it.
 - Ask for Fable by naming the trigger. Never start a Fable thread or subagent without Filipe's yes. Size or importance alone is not a trigger. Aim for Fable on at most 10% of issues.
 - On Filipe's yes, switch the thread to Fable 5.2 at high effort and end the turn; the next turn runs on Fable. In a T3 thread, load `mcp__t3-code__t3_thread_configure` with ToolSearch and call it with no `threadId` and `modelSelection: {instanceId: "claudeAgent", model: "claude-fable-5-2", options: [{id: "effort", value: "high"}]}`. Outside T3, ask Filipe to run `/model`.
 - When a thread on Fable presents a plan, ask with it: implement on Fable, or switch to Opus 5.5 for the implementation? Filipe decides when he approves the plan. On "Opus", switch the thread the same way with `model: "claude-opus-5-5"` and the issue's effort, and end the turn.
@@ -115,7 +116,7 @@ Every change (a PR, or work meant to become one) has a row in the change ledger:
 - Never switch the branch of a checkout you did not create. `~/.agents` is the live copy that `install.sh` links into `~/.claude`, so it always stays on `main`; agent-config work happens in a worktree like any other repo's.
 - Parallel threads in one repo must not share a dev database, a fixed port or another stateful resource either. The project's "Shared resources" line says how each worktree keeps its own.
 - Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-5 --worktree origin/main --branch <type>/<slug> -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
-- The `t3` CLI has no effort flag: a new thread takes the project's default model and effort in T3 (Opus 5.5, medium). For a Hi or Lg issue, pick high effort in the thread settings when starting it.
+- The `t3` CLI has no effort flag: a new thread takes the project's default model and effort in T3 (Opus 5.5, medium). Start a Hi or Lg thread with the T3 MCP tool `t3_thread_launch` and `modelSelection: {instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{id: "effort", value: "high"}]}`, or pick high effort in the thread settings when starting it.
 - The prompt names the issue and its rating when the roadmap has one, and says to follow the repo's `AGENTS.md` and the `issue-cycle` skill.
 
 ## Stacked PRs
