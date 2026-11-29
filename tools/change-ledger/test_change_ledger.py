@@ -246,6 +246,9 @@ class Parsing(unittest.TestCase):
         self.assertEqual(after_open(node(2, "feat: y", "feat/y", draft=True, created=-5, commits=(-4.0,))), 0)
         ready = node(3, "feat: z", "feat/z", created=-5, commits=(-4.0, -1.0), first_event=("ReadyForReviewEvent", -2))
         self.assertEqual(after_open(ready), 1)
+        merged_base = node(5, "feat: v", "feat/v", created=-5, commits=(-6.0, -1.0, -0.5))
+        merged_base["commits"]["nodes"][1]["commit"]["parents"] = {"totalCount": 2}  # "Merge main into feat/v"
+        self.assertEqual(after_open(merged_base), 1)
         self.assertEqual(cl.pr_fields(cl.normalize_pr(ready))["opened_at"], ready["draftEvents"]["nodes"][0]["createdAt"])
         # opened for review, then turned into a draft: review began when the PR opened
         converted = node(4, "feat: w", "feat/w", draft=True, created=-5, commits=(-6.0, -4.0),
@@ -533,6 +536,7 @@ class Flow(unittest.TestCase):
         self.assertIn("1 review (0 blocking)", out)
         self.assertIn("no PR on GitHub", out)
         self.assertIn("rated Med/Md, so the plan went to Filipe", err.getvalue())
+        self.assertIn("no \"## Summary\" paragraph", err.getvalue())  # the template's Summary is still empty
 
     def finish_warning(self, risk, size, agents=None) -> str:
         if agents is not None:

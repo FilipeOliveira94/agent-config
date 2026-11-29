@@ -725,7 +725,8 @@ def gh(args: list[str], timeout: int = 120, retries: int = 1) -> str:
 
 # Only the fields the ledger uses, so a page of 50 PRs stays far below GraphQL's node limit
 # (`gh pr list --json commits` also pulls every commit's authors and hits it at 100 PRs).
-# commits(last: 100): rework commits are the newest ones. draftEvents: the first of these events tells
+# commits(last: 100): rework commits are the newest ones; parents tells a merge commit (catching up with
+# the base branch, not rework) from the rest. draftEvents: the first of these events tells
 # whether the PR opened as a draft (ReadyForReviewEvent first) or was converted later. lastReady: when
 # it was last marked ready, for the `ready` event.
 PR_FIELDS = """
@@ -737,7 +738,7 @@ fragment pr on PullRequest {
   comments { totalCount }
   reviews { totalCount }
   files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path additions deletions } }
-  commits(last: 100) { totalCount nodes { commit { authoredDate } } }
+  commits(last: 100) { totalCount nodes { commit { authoredDate parents { totalCount } } } }
   draftEvents: timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT], first: 1) {
     nodes { __typename ... on ReadyForReviewEvent { createdAt } ... on ConvertToDraftEvent { createdAt } }
   }
@@ -1037,6 +1038,8 @@ def pr_fields(pr: dict) -> dict:
     after = 0
     if opened:
         for commit in commits:
+            if ((commit.get("parents") or {}).get("totalCount") or 0) > 1:
+                continue  # a merge of the base branch: a conflict or a catch-up, which sync records apart
             when = parse_ts(commit.get("authoredDate"))
             if when and when > opened + timedelta(seconds=90):
                 after += 1
@@ -1742,6 +1745,8 @@ def cmd_finish(args) -> None:
         summary = first_paragraph(md_section(text, "Summary") or [])
         if summary:
             updates["summary"] = summary
+        else:
+            warn(f"{origin} has no \"## Summary\" paragraph: no summary recorded; add one, or pass --summary")
     apply_updates(con, row, updates, rating_changes, took_over, args.rating_note)
     if notes is not None:
         record_notes(con, row, notes)

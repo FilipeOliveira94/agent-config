@@ -24,7 +24,8 @@ Between the two, keep the PR text in the file `start` printed. Under its "Questi
 - Each reviewer round: `- <reviewer>: <verdict>, <the findings that held>`, for example `- code-reviewer: BLOCK, no rate limit on /signup`.
   - Copy the reviewer's verdict word; `change-ledger` reads only these. `code-reviewer`: PASS, BLOCK or NEEDS INPUT. `po-reviewer`: APPROVED, CHANGES NEEDED, NEEDS FILIPE or NEEDS INPUT. A project reviewer with no verdict list: BLOCK when it reports a critical or high-severity finding or a failed must-check item (the rule `code-reviewer` uses), PASS otherwise.
   - BLOCK and CHANGES NEEDED count as blocking rounds. A reviewer that answers in other words, such as ACCEPT WITH NOTES or REJECT, is still read (as APPROVED or CHANGES NEEDED), but write the defined word.
-- Each change he asks for after the PR opened: `- feedback: <what he asked>`.
+- Each change he asks for after the PR opened, in review or in the thread: `- feedback: <what he asked>`.
+- Each commit you push after the PR opened that he did not ask for (a missed step, a fix you found, a late review round): a `- lesson for …` line on what would have caught it before the PR opened. A merge of `main` into the branch needs no line.
 - When a question, a feedback round or a second review round could have been avoided: `- lesson for <AGENTS.md, workflow.md, the issue, a test, CI>: <what would have prevented it>`.
 
 The section is published with the PR, so Filipe sees it in review. Never put secrets or personal data in it.
