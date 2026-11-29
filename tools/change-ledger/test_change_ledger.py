@@ -194,7 +194,9 @@ class Parsing(unittest.TestCase):
         odd = ("| ID | Title | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- | --- |\n"
                "| P2-01 | Gone | -/- | -/- |\n| P2-02 | Unsure | Med | TBD |\n")
         both = {"P2-01": {"seen_risk": "Hi", "seen_size": "Lg"}, "P2-02": {"seen_risk": "Hi", "seen_size": "Lg"}}
-        self.assertEqual(cl.roadmap_updates(odd, both), (odd, [], []))  # withdrawn and non-rating cells stay
+        self.assertEqual(cl.roadmap_updates(odd, both), (odd, [], []))
+        split = "| ID | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- |\n| P2-03 | `Lo`/`-` | **Sm**/- |\n"
+        self.assertIn("| P2-03 | Lo/Hi | Sm/Lg |", cl.roadmap_updates(split, {"P2-03": both["P2-01"]})[0])  # withdrawn and non-rating cells stay
 
     def test_normalize_pr_marks_bots(self):
         pr = cl.normalize_pr(node(9, "chore(deps): Bump x", "dependabot/npm/x", bot=True))

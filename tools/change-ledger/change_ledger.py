@@ -1307,7 +1307,10 @@ def roadmap_updates(text: str, ledger: dict[str, dict]) -> tuple[str, list[list[
         body = raw.rstrip("\r\n")
         parts = re.split(r"(?<!\\)\|", body)  # parts[0] is what precedes the first pipe
         old = re.search(r"(Lo|Med|Hi|Sm|Md|Lg|-)\s*/\s*(Lo|Med|Hi|Sm|Md|Lg|-)", parts[n + 1])
-        parts[n + 1] = parts[n + 1][:old.start()] + cell + parts[n + 1][old.end():]  # keeps `code` or **bold**
+        if old:  # keeps `code` or **bold** around the rating
+            parts[n + 1] = parts[n + 1][:old.start()] + cell + parts[n + 1][old.end():]
+        else:  # decoration inside the rating (`Lo`/`-`): the cell is written plain
+            parts[n + 1] = f" {cell} "
         lines[line] = "|".join(parts) + raw[len(body):]
         changed.append([iid, field, strip_md(value), cell])
     return "".join(lines), changed, differ
