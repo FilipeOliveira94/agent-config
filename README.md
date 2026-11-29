@@ -51,6 +51,7 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 | `brief` | What `start` prints for the repo in the working directory: open PRs with CI, conflicts, merge order and edited files; work in progress, with changes idle for 3 days flagged; open lessons; last 30 days. Syncs that project first |
 | `set`, `log`, `lesson` | Corrections: one field, or one event. An event added with `log` counts on top of the PR text, so never log a line the PR text already lists. `lesson` also lists lessons and marks one applied or dropped |
 | `sync` | Reads PRs (state, lines, CI, conflicts, commits after opening, merge time) and roadmap ratings. Finds every clone under `~` owned by the `gh` user, PRs nobody logged included. Warns about a PR merged in the last 30 days whose merge commit is not on the default branch (a stacked PR merged into a branch that had already merged) |
+| `roadmap` | At a phase's start and end: compares the roadmap in the working tree with the ledger and prints each empty rating half the ledger can fill, and the filled cells the ledger disagrees with (left as is); `--write` saves the filled halves. Between those, issue PRs leave the roadmap alone and the ledger holds the ratings |
 | `list`, `show <id>` | Recent changes as a table; one change with its event history |
 | `stats` | Merge rate, clean merges, time to merge, rework, questions by reason, estimate accuracy, data gaps |
 | `report` | Writes `~/.local/share/change-ledger/report.html`, a self-contained dashboard with filters by project and period |
@@ -62,7 +63,7 @@ What a change records:
 | --- | --- | --- |
 | Project, issue, title, kind | `start`; sync for PRs it finds | Group by project and by roadmap issue; compare kinds (feat, fix, docs…) |
 | Summary | `finish`, from the first paragraph of the PR text's Summary | What changed and why, in one or two sentences |
-| Expected/Seen Risk, Expected/Seen Size | `start` and `finish`; otherwise the issue's rating from the roadmap | Same tags and `expected/seen` cells as the roadmaps |
+| Expected/Seen Risk, Expected/Seen Size | `start` and `finish`; otherwise the issue's rating from the roadmap | Same tags and `expected/seen` cells as the roadmaps. During a phase the ledger is the only record of the seen half; `stats` and `report` take each half from the roadmap, and an empty one from the ledger (the issue's oldest change that has it; follow-up PRs and dropped attempts do not override it) |
 | Rating note | `start` and `finish` | Why a rating was set or raised |
 | Status and outcome | `start` and sync | planning → pr_open → merged or closed. A draft PR stays in_progress until it is marked ready. Outcome: clean merge, merged after rework, open, dropped |
 | Code lines, doc lines, measured size | Sync | Lines added outside docs, lockfiles, generated files and binaries, on the Sm/Md/Lg scale, to check the seen size |

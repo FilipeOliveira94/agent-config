@@ -31,7 +31,7 @@ The section is published with the PR, so Filipe sees it in review. Never put sec
 
 ## Size and risk
 
-Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `workflow.md`. Use the expected half of the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns; if there is none, estimate it in the plan with one line of reasoning and record the expected half in the same PR (format in `workflow.md`). The rating decides:
+Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in `workflow.md`. Use the expected half of the roadmap's "Expected/Seen Risk" and "Expected/Seen Size" columns; if there is none, estimate it in the plan with one line of reasoning; the ledger keeps it until the phase ends ("Size and risk" in `workflow.md`). The rating decides:
 
 - **Sm + Lo:** plan and implement straight through to the PR.
 - **Anything else:** plan and **stop**, unless the project's `Plan stops` line ("What the rating decides" in `workflow.md`) leaves this rating out; then go on to the PR and keep the other review gates. Present the plan in the thread and wait for Filipe's approval before touching code. Apply the adjustments that come with the approval.
@@ -49,6 +49,11 @@ With your first reads of the issue, run `change-ledger start --issue <ID> --titl
 Read the issue, the acceptance, the rating, the project status (`PROJECT_STATUS.md`/`ROADMAP.md`) and the "Agent workflow" section of `AGENTS.md`, without changing files. If the project has no such section, stop and ask Filipe to define it ("Profiles" in `workflow.md`). Define scope, out of scope, approach, risks and what a person can do once it is done.
 
 When the roadmap has no rating, the plan gives one, and `finish` records it with `--risk` and `--size`. A rating raised along the way also gets `--rating-note "<why>"`.
+
+The roadmap changes only at a phase's start and end ("Size and risk" in `workflow.md`):
+- The first issue of a phase: the plan rates every issue of the phase that has no rating, and the PR writes those expected halves into the roadmap.
+- The phase's last open issue: the plan includes running `change-ledger roadmap --write` before the PR and setting the Status of the phase's issues.
+- Any other issue: the PR leaves the roadmap alone, unless Filipe changes the issue's scope in feedback; then update its row in the same commit.
 
 When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
 
@@ -94,7 +99,7 @@ Fix the critical findings and the NOT MET criteria and run the reviewer again. I
 
 Conventional commits, push of the branch and a PR. Write the PR text in the file `start` created, above its "Questions and decisions" section:
 - `## Summary`: what was done and how it meets the acceptance. Its first paragraph becomes the ledger's summary, so make it one or two sentences on what changed and why;
-- the rating (Size and Risk) and whether it changed along the way; when the PR closes the issue, fill the seen half of both columns in the roadmap;
+- the rating (Size and Risk), expected and seen, and whether it changed along the way. `finish --seen-risk --seen-size` records the seen half; the roadmap gets it at the end of the phase;
 - checks and tests run, with the relevant output;
 - each reviewer's final verdict, or which gates were skipped and why;
 - what stays open or was left out.

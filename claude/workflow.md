@@ -43,11 +43,15 @@ Every issue carries two ratings. Size is how much work it is; Risk is how costly
 - Roadmap issue tables carry two rating columns. Each cell is `expected/seen`: the estimate before the work, then what the work turned out to be.
   - **Expected/Seen Risk:** `Lo`, `Med` or `Hi`.
   - **Expected/Seen Size:** `Sm`, `Md` or `Lg`.
-  - A new issue has only the expected half (`Med/-`, `Md/-`); the seen half is filled when it closes (`Med/Hi`, `Md/Lg`). An issue closed before ratings existed has only the seen half (`-/Lo`, `-/Sm`). A withdrawn issue has `-/-`.
+  - A new issue has only the expected half (`Med/-`, `Md/-`); the seen half is added at the end of its phase (`Med/Hi`, `Md/Lg`). An issue closed before ratings existed has only the seen half (`-/Lo`, `-/Sm`). A withdrawn issue has `-/-`.
   - Example row: `| P1-03 | Create website | ... | Lo/- | Md/- | ... |`.
-- An issue without a rating gets one in the plan, with one line of reasoning; record the expected half in the same PR. Until a roadmap has these columns, the plan and the PR state the rating.
+- The roadmap changes twice per phase, not in every issue PR: PRs that edit neighbouring roadmap rows conflict with each other. The ledger holds the ratings in between.
+  - **Phase start:** the first issue of a phase rates every issue of the phase that has no rating yet, and its PR writes those expected halves into the roadmap.
+  - **During the phase:** issue PRs do not edit roadmap rows (ratings or Status). A rating given in a plan, a raised rating and the seen rating go to the ledger through `change-ledger finish` (`--risk`, `--size`, `--seen-risk`, `--seen-size`), and the PR text states them. One exception: when Filipe changes an issue's scope in feedback, its PR updates that issue's row in the same commit.
+  - **Phase end:** the PR of the phase's last open issue runs `change-ledger roadmap --write`, which fills each empty rating half in the roadmap from the ledger and lists the cells where the two disagree (a raised rating, say) without changing them, and sets the Status of the phase's issues. An issue whose PR opens while another issue of the phase is still open is not the last one.
+- Until a roadmap has these columns, the plan and the PR state the rating.
 - Raise a rating when planning shows more work or risk, and say why. Never lower one without Filipe.
-- State the rating in the PR. When the issue closes, fill in the seen half.
+- State the rating, expected and seen, in the PR.
 
 ## What the rating decides
 
