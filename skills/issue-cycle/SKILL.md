@@ -35,12 +35,12 @@ Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in
 
 - **Sm + Lo:** plan and implement straight through to the PR.
 - **Anything else:** plan and **stop**, unless the project's `Plan stops` line ("What the rating decides" in `workflow.md`) leaves this rating out; then go on to the PR and keep the other review gates. Present the plan in the thread and wait for Filipe's approval before touching code. Apply the adjustments that come with the approval.
-- **Hi risk or Lg size:** the thread runs at Opus high, set when it starts. If you find yourself on medium, say so at the top of the plan. Never switch your model or effort by yourself; a switch happens only when Filipe decides it ("Model policy" in `workflow.md`). For Hi, the plan names the hard rules at stake and the tests written first; for Lg, the plan says whether to split it.
+- **Hi risk or Lg size:** the thread runs at Opus high, set when it starts. If `change-ledger start` warns that the effort is below high, say so at the top of the plan; without that warning, never ask Filipe to confirm your effort. Never switch your model or effort by yourself; a switch happens only when Filipe decides it ("Model policy" in `workflow.md`). For Hi, the plan names the hard rules at stake and the tests written first; for Lg, the plan says whether to split it.
 - If planning shows the issue is bigger or riskier, raise the rating, say why and follow the new mode. Never lower a rating without Filipe.
 
 ## 0. Start
 
-With your first reads of the issue, run `change-ledger start --issue <ID> --title "<issue title>" --kind <feat|fix|docs|chore|…> --model <your model id>`. Add `--risk <Lo|Med|Hi> --size <Sm|Md|Lg>` when the roadmap has no rating and you already have one. It records the change with the T3 thread and effort, creates the PR text file, and prints the brief: open PRs with their CI, conflicts, merge order and the files they edit, work in progress, and the project's open lessons. Use the brief in the plan:
+With your first reads of the issue, run `change-ledger start --issue <ID> --title "<issue title>" --kind <feat|fix|docs|chore|…> --model <your model id>`. Add `--risk <Lo|Med|Hi> --size <Sm|Md|Lg>` when the roadmap has no rating and you already have one. It records the change with the T3 thread and effort, creates the PR text file, prints a `Dev:` line with your model, effort and rating (plus a warning when a Hi or Lg change runs below high), and prints the brief: open PRs with their CI, conflicts, merge order and the files they edit, work in progress, and the project's open lessons. Use the brief in the plan:
 - An open PR that edits the same files (often `ROADMAP.md` or `PROJECT_STATUS.md`) will conflict with this branch: name it in the plan and keep your edits to those files small.
 - Check the plan against each open lesson.
 
@@ -101,7 +101,7 @@ After each reviewer round, add its line to the PR text: `- <reviewer>: <verdict>
 
 Check each finding against the code before acting on it: reproduce it, or trace the path it describes. Fix the ones that hold. Do not change code to satisfy a finding that does not hold; give the reviewer the evidence in the next round and note it in the PR.
 
-Fix the critical findings and the NOT MET criteria and run the reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan ("Model policy" in `workflow.md`). Profile `solo`: skip this step.
+Fix the critical findings and the NOT MET criteria and run the reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan ("Model policy" in `workflow.md`). Stop and report too when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), and ask for Fable by naming that trigger. Profile `solo`: skip this step.
 
 ## 5. Deliver
 
