@@ -837,6 +837,11 @@ class Flow(unittest.TestCase):
         strip = lambda rows: [{k: v for k, v in x.items() if k != "id"} for x in rows]  # noqa: E731
         self.assertEqual(strip(after), strip(before))
 
+        # a subagent file deleted while the main transcript stays: the slice does not shrink
+        (Path(os.environ["CHANGE_LEDGER_TRANSCRIPTS"]) / "-demo" / main_sid / "subagents" / "agent-0.jsonl").unlink()
+        self.run_cli("sync", "--no-roadmaps")
+        self.assertEqual(self.row(1)["tokens"], 4230)
+
         # transcripts deleted (Claude Code's cleanupPeriodDays): the totals stay as last recorded
         for f in Path(os.environ["CHANGE_LEDGER_TRANSCRIPTS"]).rglob("*.jsonl"):
             f.unlink()

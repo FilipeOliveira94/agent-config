@@ -1465,10 +1465,14 @@ def match_usage(con) -> int:
         if r["branch"] and r["branch"] not in DEFAULT_BRANCHES:
             found[r["id"]] = _latest_before(by_branch.get((r["project"], r["branch"]), []), r["last_ts"])
     by_id = {c["id"]: c for c in changes}
+    branch_matches: dict[str, set[int]] = {}
+    for r in rows:
+        if found.get(r["id"]):
+            branch_matches.setdefault(r["session_id"], set()).add(found[r["id"]])
     for r in rows:
         if found.get(r["id"]):
             continue
-        siblings = {found[x["id"]] for x in rows if x["session_id"] == r["session_id"] and found.get(x["id"])}
+        siblings = branch_matches.get(r["session_id"], set())
         candidates = {c["id"]: c for c in by_session.get((r["project"], r["session_id"]), [])}
         candidates.update({cid: by_id[cid] for cid in siblings if by_id[cid]["project"] == r["project"]})
         found[r["id"]] = _latest_before(list(candidates.values()), r["last_ts"])
@@ -1503,11 +1507,18 @@ def sync_tokens(con) -> tuple[int, int]:
         read.append((sid, signature, usage_slices(sid, calls, projects), bad))
     now = iso(now_utc())
     for sid, (size, mtime), slices, bad in read:
-        previous = {(r["project"], r["branch"]): r["change_id"] for r in con.execute(
-            "SELECT project, branch, change_id FROM token_usage WHERE session_id = ?", (sid,))}
-        con.execute("DELETE FROM token_usage WHERE session_id = ?", (sid,))
+        # Claude Code may delete part of a session (a subagent file) and keep the rest: a slice never
+        # shrinks, so the totals stay as last recorded for what is gone.
+        previous = {(r["project"], r["branch"]): {k: r[k] for k in r.keys() if k != "id"} for r in con.execute(
+            "SELECT * FROM token_usage WHERE session_id = ?", (sid,))}
+        merged = dict(previous)
         for s in slices:
-            s["change_id"] = previous.get((s["project"], s["branch"]))
+            old = previous.get((s["project"], s["branch"]))
+            s["change_id"] = old["change_id"] if old else None
+            if not old or sum(s[c] for c in TOKEN_COLUMNS) >= sum(old[c] for c in TOKEN_COLUMNS):
+                merged[s["project"], s["branch"]] = s
+        con.execute("DELETE FROM token_usage WHERE session_id = ?", (sid,))
+        for s in merged.values():
             con.execute(f"INSERT INTO token_usage({', '.join(s)}) VALUES ({', '.join('?' * len(s))})", tuple(s.values()))
         con.execute("INSERT INTO token_sessions(session_id, file_size, file_mtime, synced_at) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(session_id) DO UPDATE SET file_size = excluded.file_size, "
