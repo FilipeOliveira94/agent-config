@@ -267,10 +267,14 @@ class Flow(unittest.TestCase):
         (self.repo / "AGENTS.md").write_text(AGENTS)
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
         self.env = {k: os.environ.get(k) for k in ("CHANGE_LEDGER_DB", "CHANGE_LEDGER_ROOTS", "CHANGE_LEDGER_OWNERS",
-                                                   "T3CODE_THREAD_ID", "CLAUDE_EFFORT", "ANTHROPIC_MODEL")}
+                                                   "T3CODE_THREAD_ID", "CLAUDE_EFFORT", "ANTHROPIC_MODEL",
+                                                   "CHANGE_LEDGER_TRANSCRIPTS", "CHANGE_LEDGER_T3",
+                                                   "CLAUDE_CODE_SESSION_ID")}
         os.environ.update({"CHANGE_LEDGER_DB": str(root / "ledger.db"), "CHANGE_LEDGER_ROOTS": str(root),
-                           "CHANGE_LEDGER_OWNERS": "acme", "T3CODE_THREAD_ID": "thread-1", "CLAUDE_EFFORT": "medium"})
+                           "CHANGE_LEDGER_OWNERS": "acme", "T3CODE_THREAD_ID": "thread-1", "CLAUDE_EFFORT": "medium",
+                           "CHANGE_LEDGER_TRANSCRIPTS": str(root / "transcripts"), "CHANGE_LEDGER_T3": str(root / "t3")})
         os.environ.pop("ANTHROPIC_MODEL", None)
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
         self.cwd = os.getcwd()
         os.chdir(self.repo)
         self.fake = FakeGh()
@@ -734,6 +738,202 @@ class Flow(unittest.TestCase):
         out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset")
         self.assertIn("rating Hi/Sm", out)
         self.assertIn("WARNING: Hi risk on effort medium;", out)
+
+    # ------------------------------------------------------------ token usage from transcripts
+
+    def transcript(self, sid, entries, subagents=(), folder="-demo"):
+        """Write a session's transcript (and its subagent transcripts) under the fake ~/.claude/projects."""
+        d = Path(os.environ["CHANGE_LEDGER_TRANSCRIPTS"]) / folder
+        (d / sid / "subagents").mkdir(parents=True, exist_ok=True)
+        (d / f"{sid}.jsonl").write_text("".join(e if isinstance(e, str) else json.dumps(e) + "\n" for e in entries))
+        for i, sub in enumerate(subagents):
+            (d / sid / "subagents" / f"agent-{i}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in sub))
+
+    def t3_db(self, threads):
+        """A T3 state database that maps thread ids to the session ids in its payloads."""
+        path = Path(os.environ["CHANGE_LEDGER_T3"]) / "userdata" / "statev2.sqlite"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as con:
+            con.execute("CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, payload_json TEXT)")
+            con.executemany("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)",
+                            [(t, json.dumps({"providerSessionId": f"x:{sid}:y"})) for t, sid in threads.items()])
+            con.commit()
+
+    def test_tokens_match_sessions_to_changes_and_count_each_call_once(self):
+        main_sid, renamed_sid, t3_sid, loose_sid = (f"{n}{n}{n}{n}{n}{n}{n}{n}-0000-4000-8000-00000000000{n}"
+                                                    for n in "1234")
+        repo, wt = str(self.repo), Path(self.tmp.name) / "t3" / "worktrees" / "demo" / "feat-new-1a2b"
+        # 1: a change started on main, matched by the session id start records
+        os.environ["CLAUDE_CODE_SESSION_ID"] = main_sid
+        self.run_cli("start", "--issue", "P1-03", "--title", "Account signup", "--kind", "feat", "--no-sync",
+                     "--risk", "Med", "--size", "Md")
+        # 2: started with no session id on feat/old, renamed to feat/new before the PR: matched by branch
+        os.environ.pop("CLAUDE_CODE_SESSION_ID")
+        os.environ["T3CODE_THREAD_ID"] = "thread-2"
+        self.git("checkout", "-q", "-b", "feat/old")
+        self.run_cli("start", "--issue", "P1-04", "--title", "Password reset", "--no-sync")
+        self.git("branch", "-m", "feat/new")
+        self.run_cli("set", "--summary", "reset by email")  # the ledger follows the rename
+        # 3: a change on main whose session only T3 knows
+        self.git("checkout", "-q", "main")
+        os.environ["T3CODE_THREAD_ID"] = "thread-3"
+        self.run_cli("start", "--issue", "7.2", "--title", "Dependency updates", "--no-sync")
+        self.t3_db({"thread-3": t3_sid})
+        self.assertEqual([r["branch"] for r in self.query("SELECT branch FROM changes ORDER BY id")],
+                         [None, "feat/new", None])  # the ledger keeps no default branch
+        self.assertIsNone(self.query("SELECT sessions FROM changes WHERE id = 2")[0]["sessions"])
+
+        def call(mid, branch, cwd, out=10, read=1000, write=100, inp=5, model="claude-opus-5-5", when="2099-01-01T10:00:00Z"):
+            return {"type": "assistant", "timestamp": when, "cwd": cwd, "gitBranch": branch,
+                    "message": {"id": mid, "model": model, "role": "assistant",
+                                "content": [{"type": "text", "text": "SENTINEL-TRANSCRIPT-TEXT"}],
+                                "usage": {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": read,
+                                          "cache_creation_input_tokens": write}}}
+
+        user = {"type": "user", "cwd": repo, "message": {"role": "user", "content": "SENTINEL-TRANSCRIPT-TEXT"}}
+        self.transcript(main_sid, [user, call("m1", "main", repo, out=4), call("m1", "main", repo, out=10),
+                                   call("m2", "main", repo)],
+                        subagents=[[call("s1", "main", repo, model="claude-sonnet-5-5", read=2000, write=0, out=0, inp=0)]])
+        self.transcript(renamed_sid, [call("r1", "feat/old", str(wt)), call("r2", "feat/new", str(wt))], folder="-t3-wt")
+        self.transcript(t3_sid, [call("t1", "main", repo + "/.claude/worktrees/deps")], folder="-claude-wt")
+        self.transcript(loose_sid, ['{"type": "assistant", not json\n', call("l1", "main", repo, read=7)])
+        self.transcript("elsewhere", [call("e1", "main", "/somewhere/else")], folder="-else")
+        self.fake.prs = []
+        self.run_cli("sync", "--no-roadmaps")
+
+        slices = {(r["session_id"], r["branch"]): r for r in self.query("SELECT * FROM token_usage")}
+        self.assertEqual(slices[main_sid, "main"]["change_id"], 1)
+        self.assertEqual(slices[renamed_sid, "feat/new"]["change_id"], 2)
+        self.assertEqual(slices[renamed_sid, "feat/old"]["change_id"], 2)  # before the rename: same session
+        self.assertEqual(slices[t3_sid, "main"]["change_id"], 3)
+        self.assertIsNone(slices[loose_sid, "main"]["change_id"])  # main only, no id recorded: unattributed
+        self.assertEqual(slices[loose_sid, "main"]["project"], "demo")
+        self.assertIsNone(slices["elsewhere", "main"]["project"])
+        r = self.row(1)
+        # m1 twice counts once (its largest counts), m2 once, s1 from the subagent file
+        self.assertEqual((r["token_calls"], r["tokens_output"], r["tokens_cache_read"], r["tokens_input"]), (3, 20, 4000, 10))
+        self.assertEqual(r["tokens"], 20 + 4000 + 200 + 10)
+        self.assertEqual(r["token_subagent_share"], round(2000 / 4230, 3))
+        self.assertEqual(r["token_max_context"], 2000)
+        self.assertEqual(json.loads(slices[main_sid, "main"]["models"]), ["claude-opus-5-5", "claude-sonnet-5-5"])
+        self.assertEqual(self.row(2)["token_calls"], 2)
+        show = self.run_cli("show", "1")
+        self.assertIn("| Tokens | 4.2k (output 20, cache read 4.0k", show)
+        self.assertIn("subagents 47%", show)
+        self.assertIn("claude-sonnet-5-5", show)
+
+        # counts only: no transcript text reaches the ledger
+        for f in Path(self.tmp.name).glob("ledger.db*"):
+            self.assertNotIn(b"SENTINEL-TRANSCRIPT-TEXT", f.read_bytes(), f.name)
+            self.assertNotIn(b"/somewhere/else", f.read_bytes(), f.name)
+
+        # re-syncing gives the same totals, whether the files changed or not
+        before = self.query("SELECT * FROM token_usage ORDER BY session_id, branch")
+        self.run_cli("sync", "--no-roadmaps")
+        main_file = Path(os.environ["CHANGE_LEDGER_TRANSCRIPTS"]) / "-demo" / f"{main_sid}.jsonl"
+        os.utime(main_file, (1, 1))
+        self.run_cli("sync", "--no-roadmaps")
+        after = self.query("SELECT * FROM token_usage ORDER BY session_id, branch")
+        strip = lambda rows: [{k: v for k, v in x.items() if k != "id"} for x in rows]  # noqa: E731
+        self.assertEqual(strip(after), strip(before))
+
+        # a subagent file deleted while the main transcript stays: the slice does not shrink
+        (Path(os.environ["CHANGE_LEDGER_TRANSCRIPTS"]) / "-demo" / main_sid / "subagents" / "agent-0.jsonl").unlink()
+        self.run_cli("sync", "--no-roadmaps")
+        self.assertEqual(self.row(1)["tokens"], 4230)
+
+        # transcripts deleted (Claude Code's cleanupPeriodDays): the totals stay as last recorded
+        for f in Path(os.environ["CHANGE_LEDGER_TRANSCRIPTS"]).rglob("*.jsonl"):
+            f.unlink()
+        self.run_cli("sync", "--no-roadmaps")
+        self.assertEqual(self.row(1)["tokens"], 4230)
+        self.assertEqual(self.row(3)["token_calls"], 1)
+
+        stats = self.run_cli("stats")
+        self.assertIn("### Tokens per change", stats)
+        self.assertIn("| Expected rating | Med/Md | 1 | 4.2k |", stats)
+        self.assertIn("| Review rounds | 0 | 3 |", stats)
+        self.assertIn("| demo | 1 | 122 |", stats)  # the unattributed session
+        report = cl.report_data(cl.connect())
+        self.assertEqual(report["changes"][-1]["tokens"], 4230)
+
+    def test_one_session_that_serves_two_changes_splits_by_branch(self):
+        sid = "bbbbbbbb-0000-4000-8000-000000000000"
+        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+        self.git("checkout", "-q", "-b", "feat/a")
+        self.run_cli("start", "--issue", "P1-03", "--title", "First", "--no-sync")
+        self.git("checkout", "-q", "-b", "feat/b")
+        self.run_cli("start", "--issue", "P1-04", "--title", "Second", "--no-sync")
+
+        def call(mid, branch, out):
+            return {"type": "assistant", "cwd": str(self.repo), "gitBranch": branch, "timestamp": "2099-01-01T00:00:00Z",
+                    "message": {"id": mid, "usage": {"output_tokens": out}}}
+
+        self.transcript(sid, [call("a1", "main", 1), call("a2", "feat/a", 10), call("b1", "feat/b", 100)])
+        self.run_cli("sync", "--no-roadmaps")
+        self.assertEqual((self.row(1)["tokens"], self.row(2)["tokens"]), (10, 101))  # main goes to the newest
+
+    def test_a_change_without_transcripts_says_so(self):
+        self.run_cli("start", "--issue", "P1-03", "--title", "Account signup", "--no-sync")
+        self.fake.prs = [node(5, "feat(P1-03): signup", "main", created=-2)]
+        self.run_cli("sync", "--no-roadmaps")
+        self.run_cli("set", "--pr", "5")
+        self.assertIn("none recorded", self.run_cli("show", "1"))
+        self.assertIn("1 agent changes with a PR but no token data", self.run_cli("stats"))
+
+    def test_token_sync_stays_on_the_machine(self):
+        """The transcript path runs no subprocess and opens no socket: patched to fail, sync_tokens still works."""
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "aaaaaaaa-0000-4000-8000-000000000000"
+        self.run_cli("start", "--issue", "P1-03", "--title", "Account signup", "--no-sync")
+        self.t3_db({"thread-1": "aaaaaaaa-0000-4000-8000-000000000000"})
+        self.transcript("aaaaaaaa-0000-4000-8000-000000000000",
+                        [{"type": "assistant", "cwd": str(self.repo), "gitBranch": "main",
+                          "message": {"id": "m1", "usage": {"output_tokens": 3}}}])
+        boom = mock.Mock(side_effect=AssertionError("no process or network on the token path"))
+        with mock.patch.object(subprocess, "run", boom), mock.patch.object(subprocess, "Popen", boom), \
+                mock.patch("socket.socket", boom), mock.patch("socket.create_connection", boom):
+            with closing(cl.connect()) as con:
+                cl._CONNECTIONS.remove(con)
+                self.assertEqual(cl.sync_tokens(con), (1, 1))
+        boom.assert_not_called()
+        self.assertEqual(self.row(1)["tokens"], 3)
+
+    def test_t3_lookup_survives_a_missing_or_changed_database(self):
+        self.assertEqual(cl.t3_sessions(), {})  # no T3 at all
+        path = Path(os.environ["CHANGE_LEDGER_T3"]) / "userdata" / "statev2.sqlite"
+        path.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(path)) as con:
+            con.execute("CREATE TABLE something_else (x TEXT)")
+            con.commit()
+        self.assertEqual(cl.t3_sessions(), {})  # T3 changed its schema: no mapping, no error
+        path.write_bytes(b"not a database")
+        self.assertEqual(cl.t3_sessions(), {})
+
+    def test_wrong_types_in_a_transcript_are_ignored(self):
+        path = Path(self.tmp.name) / "odd.jsonl"
+        path.write_text("\n".join(json.dumps(e) for e in [
+            ["assistant"], {"type": "assistant", "message": "text"},
+            {"type": "assistant", "cwd": 7, "gitBranch": None, "timestamp": "never",
+             "message": {"id": "a", "model": 5, "usage": {"output_tokens": "9", "input_tokens": True,
+                                                          "cache_read_input_tokens": -4, "cache_creation_input_tokens": 2}}},
+        ]) + "\n{\"type\": \"assistant\" broken\n")
+        calls = {}
+        self.assertEqual(cl.read_transcript(path, calls, subagent=False), 1)  # the broken line
+        self.assertEqual(calls, {"a": {"fresh_input": 0, "output": 0, "cache_read": 0, "cache_write": 2, "subagent": False,
+                                       "cwd": None, "branch": None, "model": None, "ts": None}})
+
+    def test_a_version_2_ledger_gains_sessions_and_token_counts(self):
+        path = Path(self.tmp.name) / "v2.db"
+        with closing(sqlite3.connect(path)) as con:
+            con.executescript(cl.SCHEMA)
+            con.executescript("DROP TABLE token_sessions; DROP TABLE token_usage; ALTER TABLE changes DROP COLUMN sessions; "
+                              "PRAGMA user_version = 2;")
+        with closing(cl.connect(path)) as con:
+            cl._CONNECTIONS.remove(con)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertIn("sessions", [c[1] for c in con.execute("PRAGMA table_info(changes)")])
+            self.assertIn("tokens", [c[1] for c in con.execute("PRAGMA table_info(v_changes)")])
+            con.execute("SELECT * FROM token_sessions, token_usage").fetchall()
 
     def test_report_escapes_the_payload(self):
         self.run_cli("start", "--title", "</script><b>x</b> & more")

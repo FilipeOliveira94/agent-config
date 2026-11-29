@@ -9,7 +9,8 @@ begins, and `finish` when the PR opens. `finish` reads the questions, plan
 answers, review verdicts and feedback that the agent listed under "Questions and
 decisions" in the PR text as they happened. `sync` reads what GitHub and each
 roadmap already know, so nobody types PR numbers, line counts, CI states or
-merge times.
+merge times. `sync` also adds up each change's token usage from Claude Code's local
+transcripts (~/.claude/projects): counts only, never message text.
 
 The data is one SQLite file outside every repository:
 ~/.local/share/change-ledger/ledger.db, or $CHANGE_LEDGER_DB. Towards GitHub the
@@ -34,11 +35,37 @@ from pathlib import Path
 
 # CREATE ... IF NOT EXISTS never changes a table that already exists: bumping SCHEMA_VERSION needs an
 # entry in MIGRATIONS with the statements that take version N-1 to N.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+TOKEN_TABLES = """CREATE TABLE IF NOT EXISTS token_sessions (  -- Claude Code transcripts already read
+  session_id TEXT PRIMARY KEY,  -- the transcript's file name
+  file_size  INTEGER,           -- bytes of the session's transcripts at the last read
+  file_mtime REAL,              -- newest modification time among them; unchanged files are not read again
+  synced_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS token_usage (  -- a session's calls in one project, on one branch: counts only
+  id              INTEGER PRIMARY KEY,
+  session_id      TEXT NOT NULL,
+  project         TEXT,              -- from the calls' working directory; NULL outside every known project
+  branch          TEXT,              -- the git branch the calls ran on
+  change_id       INTEGER REFERENCES changes(id) ON DELETE SET NULL,  -- NULL: unattributed
+  fresh_input     INTEGER NOT NULL DEFAULT 0,
+  output          INTEGER NOT NULL DEFAULT 0,
+  cache_read      INTEGER NOT NULL DEFAULT 0,
+  cache_write     INTEGER NOT NULL DEFAULT 0,
+  calls           INTEGER NOT NULL DEFAULT 0,  -- model calls, one per message id
+  max_context     INTEGER NOT NULL DEFAULT 0,  -- largest input (fresh + cache read + cache write) of one call
+  subagent_tokens INTEGER NOT NULL DEFAULT 0,  -- the part of the four counts spent in subagent transcripts
+  models          TEXT,              -- JSON list of model ids
+  first_ts        TEXT,
+  last_ts         TEXT
+);
+CREATE INDEX IF NOT EXISTS token_usage_change ON token_usage(change_id);
+CREATE INDEX IF NOT EXISTS token_usage_session ON token_usage(session_id);"""
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     2: ("ALTER TABLE events ADD COLUMN source TEXT", "ALTER TABLE lessons ADD COLUMN source TEXT"),
+    3: ("ALTER TABLE changes ADD COLUMN sessions TEXT", *TOKEN_TABLES.split(";\n")),
 }
-VIEWS_VERSION = "1"
+VIEWS_VERSION = "2"
 
 RISKS = ("Lo", "Med", "Hi")
 SIZES = ("Sm", "Md", "Lg")
@@ -224,6 +251,7 @@ CREATE TABLE IF NOT EXISTS changes (
   model              TEXT,      -- dev model, e.g. claude-opus-5-5
   effort             TEXT,      -- dev effort, from CLAUDE_EFFORT when T3 sets it
   thread             TEXT,      -- T3 thread id, from T3CODE_THREAD_ID
+  sessions           TEXT,      -- JSON list of Claude Code session ids, from CLAUDE_CODE_SESSION_ID
   branch             TEXT,
   pr                 INTEGER,
   pr_url             TEXT,
@@ -292,7 +320,8 @@ CREATE TABLE IF NOT EXISTS issues (   -- mirror of the roadmap on the default br
   synced_at TEXT NOT NULL,
   PRIMARY KEY (project, issue)
 );
-"""
+
+""" + TOKEN_TABLES + "\n"
 
 VIEWS = f"""
 CREATE VIEW v_changes AS
@@ -311,6 +340,21 @@ WITH ev AS (
          SUM(kind = 'feedback') AS feedback_rounds,
          SUM(kind = 'ci' AND verdict = 'fail') AS ci_failures
   FROM events GROUP BY change_id
+),
+tks AS (  -- per change and session
+  SELECT change_id, session_id,
+         SUM(fresh_input + output + cache_read + cache_write) AS tokens,
+         SUM(output) AS output, SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write,
+         SUM(fresh_input) AS fresh_input, SUM(calls) AS calls, MAX(max_context) AS max_context,
+         SUM(subagent_tokens) AS subagent
+  FROM token_usage WHERE change_id IS NOT NULL AND calls > 0 GROUP BY change_id, session_id
+),
+tk AS (
+  SELECT change_id, SUM(tokens) AS tokens, SUM(output) AS tokens_output, SUM(cache_read) AS tokens_cache_read,
+         SUM(cache_write) AS tokens_cache_write, SUM(fresh_input) AS tokens_input, SUM(calls) AS token_calls,
+         MAX(max_context) AS token_max_context, SUM(subagent) AS token_subagent,
+         COUNT(*) AS token_session_count, MAX(tokens) AS token_max_session
+  FROM tks GROUP BY change_id
 )
 SELECT c.*,
        i.title AS issue_title,
@@ -347,15 +391,19 @@ SELECT c.*,
             WHEN c.status = 'pr_open' THEN 'open'
             ELSE 'in_progress' END AS outcome,
        ROUND((julianday(c.merged_at) - julianday(c.opened_at)) * 24, 2) AS hours_to_merge,
-       (COALESCE(c.author, '') LIKE 'app/%' OR COALESCE(c.author, '') LIKE '%[bot]') AS bot
+       (COALESCE(c.author, '') LIKE 'app/%' OR COALESCE(c.author, '') LIKE '%[bot]') AS bot,
+       tk.tokens, tk.tokens_output, tk.tokens_cache_read, tk.tokens_cache_write, tk.tokens_input,
+       tk.token_calls, tk.token_max_context, tk.token_session_count, tk.token_max_session,
+       ROUND(1.0 * tk.token_subagent / NULLIF(tk.tokens, 0), 3) AS token_subagent_share
 FROM changes c
 LEFT JOIN ev ON ev.change_id = c.id
+LEFT JOIN tk ON tk.change_id = c.id
 LEFT JOIN issues i ON i.project = c.project AND i.issue = c.issue;
 """
 
 CHANGE_COLUMNS = {
     "issue", "title", "kind", "summary", "status", "exp_risk", "seen_risk", "exp_size", "seen_size",
-    "rating_note", "profile", "model", "effort", "thread", "branch", "pr", "pr_url", "author", "additions",
+    "rating_note", "profile", "model", "effort", "thread", "sessions", "branch", "pr", "pr_url", "author", "additions",
     "deletions", "files", "code_lines", "doc_lines", "paths", "commits", "commits_after_open", "ci",
     "mergeable", "conflicted", "gh_comments", "merge_after", "owner_actions", "source", "opened_at",
     "merged_at", "closed_at",
@@ -399,7 +447,11 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 con.rollback()
                 die(f"{path}: no migration to schema {step}")
             for statement in MIGRATIONS[step]:
-                con.execute(statement)
+                try:
+                    con.execute(statement)
+                except sqlite3.OperationalError as err:  # a column the current SCHEMA already created
+                    if "duplicate column" not in str(err):
+                        raise
         con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         con.commit()
     views = con.execute("SELECT value FROM meta WHERE key = 'views'").fetchone()
@@ -1169,7 +1221,7 @@ def stranded_merges(repo: str, prs: list[dict]) -> list[str]:
 
 
 def sync(con, names: list[str] | None = None, limit: int = 100, roadmaps: bool = True,
-         report=print) -> bool:
+         report=print, tokens: bool = True) -> bool:
     projects = discover(con)
     if names:
         known = {p["name"] for p in projects}
@@ -1227,7 +1279,275 @@ def sync(con, names: list[str] | None = None, limit: int = 100, roadmaps: bool =
         report(f"{project['name']}: {len(prs)} PRs read, {created} new, {updated} updated{note}")
         for line in stranded:
             warn(line)
+    if tokens:
+        read, matched = sync_tokens(con)
+        report(f"transcripts: {read} sessions read; {matched} session slices (project and branch) matched to a change")
     return ok
+
+
+# ---------------------------------------------------------------- token usage from local transcripts
+# Claude Code writes one JSONL transcript per session under ~/.claude/projects/<cwd-slug>/<session>.jsonl,
+# and one per subagent under <session>/subagents/. This part reads them and the T3 state database, both
+# local files, and writes counts to the ledger: no message text, no tool input, no working directory.
+# It runs no subprocess and opens no socket (the tests assert both), so nothing leaves the machine.
+
+TOKEN_FLAG = 100_000_000  # a session over this many tokens is flagged in stats and the report
+USAGE_FIELDS = (("input_tokens", "fresh_input"), ("output_tokens", "output"),
+                ("cache_read_input_tokens", "cache_read"), ("cache_creation_input_tokens", "cache_write"))
+TOKEN_COLUMNS = tuple(col for _, col in USAGE_FIELDS)
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def transcripts_root() -> Path:
+    env = os.environ.get("CHANGE_LEDGER_TRANSCRIPTS")
+    if env:
+        return Path(env).expanduser()
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(config).expanduser() if config else Path.home() / ".claude") / "projects"
+
+
+def t3_home() -> Path:
+    env = os.environ.get("CHANGE_LEDGER_T3")
+    return Path(env).expanduser() if env else Path.home() / ".t3"
+
+
+def json_list(value) -> list:
+    try:
+        items = json.loads(value) if value else []
+    except ValueError:
+        return []
+    return items if isinstance(items, list) else []
+
+
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def read_transcript(path: Path, calls: dict, subagent: bool) -> int:
+    """Add one transcript's model calls to calls (message id -> counts with the call's working directory,
+    branch, model and time). One call is written as several entries: it counts once, with its largest
+    counts. Returns the number of unreadable lines."""
+    try:
+        handle = path.open(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    bad = 0
+    with handle:
+        for n, line in enumerate(handle):
+            if '"assistant"' not in line:  # cheap filter: most lines are tool results and user turns
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                bad += 1
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "assistant":
+                continue
+            msg = entry.get("message")
+            if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+                continue
+            mid = _text(msg.get("id")) or f"{path}:{n}"
+            counts = {col: _count(msg["usage"].get(key)) for key, col in USAGE_FIELDS}
+            old = calls.get(mid)
+            if old:
+                old.update({col: max(counts[col], old[col]) for col in TOKEN_COLUMNS})
+                continue
+            model = _text(msg.get("model"))
+            calls[mid] = {**counts, "subagent": subagent, "cwd": _text(entry.get("cwd")),
+                          "branch": _text(entry.get("gitBranch")),
+                          "model": model if model and not model.startswith("<") else None,  # not "<synthetic>"
+                          "ts": iso(parse_ts(entry["timestamp"])) if _text(entry.get("timestamp")) else None}
+    return bad
+
+
+def session_files(root: Path):
+    """(session id, main transcript, its subagent transcripts) for every session under root."""
+    try:
+        dirs = sorted(d for d in root.iterdir() if d.is_dir())
+    except OSError:
+        return
+    for d in dirs:
+        for main in sorted(d.glob("*.jsonl")):
+            yield main.stem, main, sorted((d / main.stem / "subagents").glob("*.jsonl"))
+
+
+def project_of(cwd: str | None, projects) -> str | None:
+    """The project whose clone holds the working directory: the clone itself, its .claude/worktrees, or a
+    T3 worktree under ~/.t3/worktrees/<clone folder name>. The longest match wins."""
+    if not cwd:
+        return None
+    c, worktrees, best = Path(cwd), t3_home() / "worktrees", None
+    for p in projects:
+        if not p["path"]:
+            continue
+        base = Path(p["path"])
+        for root in (base, worktrees / base.name):
+            if (c == root or root in c.parents) and (best is None or len(str(root)) > len(str(best[1]))):
+                best = (p["name"], root)
+    return best[0] if best else None
+
+
+def usage_slices(sid: str, calls: dict, projects) -> list[dict]:
+    """A session's calls added up per (project, branch): one session can serve several changes."""
+    where: dict[str | None, str | None] = {}
+    slices: dict[tuple, dict] = {}
+    for call in calls.values():
+        if call["cwd"] not in where:
+            where[call["cwd"]] = project_of(call["cwd"], projects)
+        key = (where[call["cwd"]], call["branch"])
+        s = slices.setdefault(key, {"session_id": sid, "project": key[0], "branch": key[1], "calls": 0,
+                                    "max_context": 0, "subagent_tokens": 0, "models": set(), "first_ts": None,
+                                    "last_ts": None, **{col: 0 for col in TOKEN_COLUMNS}})
+        tokens = sum(call[col] for col in TOKEN_COLUMNS)
+        for col in TOKEN_COLUMNS:
+            s[col] += call[col]
+        s["calls"] += 1
+        s["max_context"] = max(s["max_context"], call["fresh_input"] + call["cache_read"] + call["cache_write"])
+        s["subagent_tokens"] += tokens if call["subagent"] else 0
+        if call["model"]:
+            s["models"].add(call["model"])
+        if call["ts"]:
+            s["first_ts"] = min(s["first_ts"] or call["ts"], call["ts"])
+            s["last_ts"] = max(s["last_ts"] or call["ts"], call["ts"])
+    return [{**s, "models": json.dumps(sorted(s["models"]))} for s in slices.values()]
+
+
+def t3_sessions() -> dict[str, set[str]]:
+    """T3 thread id -> the Claude session ids T3 ran for it, read-only from T3's state database. T3 can
+    change that schema at any time: anything unexpected gives no mapping, and the branch match remains."""
+    path = t3_home() / "userdata" / "statev2.sqlite"
+    if not path.is_file():
+        return {}
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)) as t3:
+            rows = t3.execute("SELECT thread_id, payload_json FROM orchestration_v2_projection_provider_threads").fetchall()
+    except sqlite3.Error:
+        return {}
+    found: dict[str, set[str]] = {}
+    for thread, payload in rows:
+        if isinstance(thread, str) and isinstance(payload, str):
+            found.setdefault(thread, set()).update(UUID_RE.findall(payload))
+    return found
+
+
+def _latest_before(candidates: list[dict], when: str | None) -> int | None:
+    """The newest change started before `when`; else the oldest one (it started after the slice)."""
+    if not candidates:
+        return None
+    before = [c for c in candidates if not when or c["created_at"] <= when]
+    pick = max(before, key=lambda c: (c["created_at"], c["id"])) if before else \
+        min(candidates, key=lambda c: (c["created_at"], c["id"]))
+    return pick["id"]
+
+
+def match_usage(con) -> int:
+    """Point every slice (a session's calls in one project, on one branch) at its change. A feature branch
+    matches the change on that branch. Any other slice goes to a change of its session: one that recorded
+    the session id, one whose T3 thread ran it, or one another slice of the session matched. Among several,
+    the newest change started before the slice's last call. A slice that matches nothing keeps its last
+    match. Returns the number of slices matched."""
+    changes = [dict(r) for r in con.execute("SELECT id, project, branch, thread, sessions, created_at FROM changes")]
+    t3 = t3_sessions() if any(c["thread"] for c in changes) else {}
+    by_branch, by_session = {}, {}
+    for c in changes:
+        if c["branch"] and c["branch"] not in DEFAULT_BRANCHES:
+            by_branch.setdefault((c["project"], c["branch"]), []).append(c)
+        for sid in {*json_list(c["sessions"]), *t3.get(c["thread"] or "", ())}:
+            by_session.setdefault((c["project"], sid), []).append(c)
+    rows = [dict(r) for r in con.execute("SELECT id, session_id, project, branch, change_id, last_ts FROM token_usage "
+                                         "WHERE project IS NOT NULL")]
+    found = {}
+    for r in rows:
+        if r["branch"] and r["branch"] not in DEFAULT_BRANCHES:
+            found[r["id"]] = _latest_before(by_branch.get((r["project"], r["branch"]), []), r["last_ts"])
+    by_id = {c["id"]: c for c in changes}
+    branch_matches: dict[str, set[int]] = {}
+    for r in rows:
+        if found.get(r["id"]):
+            branch_matches.setdefault(r["session_id"], set()).add(found[r["id"]])
+    for r in rows:
+        if found.get(r["id"]):
+            continue
+        siblings = branch_matches.get(r["session_id"], set())
+        candidates = {c["id"]: c for c in by_session.get((r["project"], r["session_id"]), [])}
+        candidates.update({cid: by_id[cid] for cid in siblings if by_id[cid]["project"] == r["project"]})
+        found[r["id"]] = _latest_before(list(candidates.values()), r["last_ts"])
+    matched = 0
+    for r in rows:
+        cid = found.get(r["id"]) or r["change_id"]
+        if cid != r["change_id"]:
+            con.execute("UPDATE token_usage SET change_id = ? WHERE id = ?", (cid, r["id"]))
+        matched += cid is not None
+    return matched
+
+
+def sync_tokens(con) -> tuple[int, int]:
+    """Read the transcripts that changed since the last sync, store their counts, then match each slice
+    to a change. Returns (sessions read, slices matched). A session whose transcripts are gone keeps its
+    rows, so a change's totals stay as last recorded."""
+    projects = con.execute("SELECT name, path FROM projects").fetchall()
+    known = {r[0]: (r[1], r[2]) for r in con.execute("SELECT session_id, file_size, file_mtime FROM token_sessions")}
+    read = []  # every file is read before the first write, so no write transaction waits on the disk
+    for sid, main, subs in session_files(transcripts_root()):
+        try:
+            stats = [f.stat() for f in (main, *subs)]
+        except OSError:
+            continue
+        signature = (sum(st.st_size for st in stats), max(st.st_mtime for st in stats))
+        if known.get(sid) == signature:
+            continue
+        calls = {}
+        bad = read_transcript(main, calls, subagent=False)
+        for sub in subs:
+            bad += read_transcript(sub, calls, subagent=True)
+        read.append((sid, signature, usage_slices(sid, calls, projects), bad))
+    now = iso(now_utc())
+    for sid, (size, mtime), slices, bad in read:
+        # Claude Code may delete part of a session (a subagent file) and keep the rest: a slice never
+        # shrinks, so the totals stay as last recorded for what is gone.
+        previous = {(r["project"], r["branch"]): {k: r[k] for k in r.keys() if k != "id"} for r in con.execute(
+            "SELECT * FROM token_usage WHERE session_id = ?", (sid,))}
+        merged = dict(previous)
+        for s in slices:
+            old = previous.get((s["project"], s["branch"]))
+            s["change_id"] = old["change_id"] if old else None
+            if not old or sum(s[c] for c in TOKEN_COLUMNS) >= sum(old[c] for c in TOKEN_COLUMNS):
+                merged[s["project"], s["branch"]] = s
+        con.execute("DELETE FROM token_usage WHERE session_id = ?", (sid,))
+        for s in merged.values():
+            con.execute(f"INSERT INTO token_usage({', '.join(s)}) VALUES ({', '.join('?' * len(s))})", tuple(s.values()))
+        con.execute("INSERT INTO token_sessions(session_id, file_size, file_mtime, synced_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(session_id) DO UPDATE SET file_size = excluded.file_size, "
+                    "file_mtime = excluded.file_mtime, synced_at = excluded.synced_at", (sid, size, mtime, now))
+        if bad:
+            warn(f"transcript {sid}: {plural(bad, 'unreadable line')} skipped")
+    matched = match_usage(con)
+    con.commit()
+    return len(read), matched
+
+
+def record_session(con, cid: int) -> None:
+    """Add the running Claude Code session to the change, so its tokens match without the branch."""
+    sid = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    row = get_change(con, cid)
+    if not sid or len(sid) > 100 or row is None:
+        return
+    sessions = json_list(row["sessions"])
+    if sid not in sessions:
+        update_change(con, cid, sessions=json.dumps([*sessions, sid]))
+
+
+def fmt_tokens(n: int | None) -> str:
+    if n is None:
+        return "–"
+    for limit, unit in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if n >= limit:
+            return f"{n / limit:.1f}{unit}"
+    return str(n)
 
 
 # ---------------------------------------------------------------- queries and metrics
@@ -1599,6 +1919,8 @@ def cmd_start(args) -> None:
                   note=f"expected risk {risk or '-'}, size {size or '-'}" + (f"; {args.rating_note}" if args.rating_note else ""))
         con.commit()
         cid, headline = cur.lastrowid, change_line(get_change(con, cur.lastrowid))
+    record_session(con, cid)
+    con.commit()
     print(headline)
     print("\n".join(dev_lines(con.execute("SELECT * FROM v_changes WHERE id = ?", (cid,)).fetchone(), model, effort)))
     notes = notes_file(info[2], cid) if info else None
@@ -1748,6 +2070,7 @@ def cmd_finish(args) -> None:
         else:
             warn(f"{origin} has no \"## Summary\" paragraph: no summary recorded; add one, or pass --summary")
     apply_updates(con, row, updates, rating_changes, took_over, args.rating_note)
+    record_session(con, row["id"])
     if notes is not None:
         record_notes(con, row, notes)
     elif text:
@@ -1864,7 +2187,7 @@ def cmd_sync(args) -> None:
     con = connect()
     names = [args.project] if args.project else None
     if not sync(con, names, limit=args.limit, roadmaps=not args.no_roadmaps,
-                report=(lambda s: None) if args.quiet else print):
+                report=(lambda s: None) if args.quiet else print, tokens=not args.no_tokens):
         raise SystemExit(1)
 
 
@@ -2015,6 +2338,7 @@ def cmd_show(args) -> None:
                       f"correction {r['asks_correction']}, blocked {r['asks_blocked']})"),
         ("Plan", f"{plural(r['plan_rounds'], 'round')}, {r['plan_rejections']} rejected"),
         ("Reviews", f"{plural(r['review_rounds'], 'round')}, {r['review_blocks']} blocking"),
+        ("Tokens", token_line(con, r)),
         ("Merge after", r["merge_after"]), ("At merge", r["owner_actions"]),
         ("Dev", " · ".join(x for x in (r["model"], r["effort"] and f"effort {r['effort']}", r["thread"] and f"thread {r['thread']}") if x) or None),
         ("Opened", fmt_local(r["opened_at"])), ("Merged", fmt_local(r["merged_at"])),
@@ -2033,6 +2357,94 @@ def cmd_show(args) -> None:
         print()
         print(md_table(["Lesson", "Target", "State", "Text"],
                        [[f"L{x['id']}", x["target"] or "-", x["state"], x["text"]] for x in lessons]))
+
+
+def token_line(con, r: dict) -> str:
+    if not r["tokens"]:
+        return "none recorded (no transcript matched this change)"
+    models = sorted({m for row in con.execute("SELECT models FROM token_usage WHERE change_id = ? AND calls > 0",
+                                              (r["id"],)) for m in json_list(row["models"])})
+    share = r["token_subagent_share"] or 0
+    return (f"{fmt_tokens(r['tokens'])} (output {fmt_tokens(r['tokens_output'])}, cache read "
+            f"{fmt_tokens(r['tokens_cache_read'])}, cache write {fmt_tokens(r['tokens_cache_write'])}, fresh input "
+            f"{fmt_tokens(r['tokens_input'])}) · {plural(r['token_calls'], 'call')} · largest context "
+            f"{fmt_tokens(r['token_max_context'])} · subagents {share:.0%} · "
+            f"{plural(r['token_session_count'], 'session')}" + (f" · {', '.join(models)}" if models else ""))
+
+
+REVIEW_BUCKETS = (("0", 0, 0), ("1", 1, 1), ("2-3", 2, 3), ("4+", 4, None))
+OUTCOME_ORDER = ("clean", "rework", "open", "in_progress", "dropped")
+
+
+def token_rows(rows: list[dict]) -> list[list]:
+    """The stats table of tokens per change, by expected rating, by outcome and by review rounds."""
+    data = [r for r in rows if not r["bot"] and r["tokens"]]
+
+    def line(by: str, group: str, members: list[dict]) -> list:
+        return [by, group, len(members), fmt_tokens(statistics.median(r["tokens"] for r in members)),
+                fmt_tokens(statistics.median(r["tokens_output"] for r in members)),
+                f"{statistics.median(r['token_subagent_share'] or 0 for r in members):.0%}",
+                fmt_tokens(sum(r["tokens"] for r in members))]
+
+    out = []
+    ratings = sorted({(r["risk_expected"] or "-", r["size_expected"] or "-") for r in data},
+                     key=lambda k: (RISKS.index(k[0]) if k[0] in RISKS else 9, SIZES.index(k[1]) if k[1] in SIZES else 9))
+    for risk, size in ratings:
+        out.append(line("Expected rating", f"{risk}/{size}", [r for r in data if (r["risk_expected"] or "-", r["size_expected"] or "-") == (risk, size)]))
+    for outcome in OUTCOME_ORDER:
+        members = [r for r in data if r["outcome"] == outcome]
+        if members:
+            out.append(line("Outcome", outcome, members))
+    for name, low, high in REVIEW_BUCKETS:
+        members = [r for r in data if r["review_rounds"] >= low and (high is None or r["review_rounds"] <= high)]
+        if members:
+            out.append(line("Review rounds", name, members))
+    if data:
+        out.append(line("All", "changes with token data", data))
+    return out
+
+
+def print_tokens(con, project: str | None, since: str | None, rows: list[dict]) -> int:
+    """The stats Tokens section; returns how many agent changes with a PR have no token data."""
+    print("\n### Tokens per change\n")
+    table = token_rows(rows)
+    if table:
+        print(md_table(["Tokens by", "Group", "Changes", "Median tokens", "Median output", "Median subagent share",
+                        "Total tokens"], table))
+    else:
+        print("No token data yet: `change-ledger sync` reads it from Claude Code's transcripts.")
+    query, params = ("SELECT u.*, c.title FROM token_usage u LEFT JOIN changes c ON c.id = u.change_id "
+                     "WHERE u.project IS NOT NULL AND u.calls > 0"), []
+    if project:
+        query += " AND u.project = ?"
+        params.append(project)
+    if since:
+        query += " AND u.last_ts >= ?"
+        params.append(since)
+    slices = [dict(x) for x in con.execute(query, params)]
+    total = lambda x: sum(x[c] for c in TOKEN_COLUMNS)  # noqa: E731
+    sessions: dict[str, dict] = {}
+    for x in slices:
+        s = sessions.setdefault(x["session_id"], {"tokens": 0, "projects": set(), "changes": {}})
+        s["tokens"] += total(x)
+        s["projects"].add(x["project"])
+        if x["change_id"]:
+            s["changes"][x["change_id"]] = x["title"]
+    big = sorted(((sid, s) for sid, s in sessions.items() if s["tokens"] > TOKEN_FLAG), key=lambda kv: -kv[1]["tokens"])
+    if big:
+        print(f"\nSessions over {fmt_tokens(TOKEN_FLAG)} tokens:\n")
+        print("\n".join(f"- {sid[:8]} · {', '.join(sorted(s['projects']))} · "
+                        + ("; ".join(f"change #{k} {short(v, 50)}" for k, v in sorted(s["changes"].items()))
+                           or "unattributed") + f" · {fmt_tokens(s['tokens'])}" for sid, s in big))
+    loose = {}
+    for x in slices:
+        if x["change_id"] is None:
+            n, t = loose.get(x["project"], (set(), 0))
+            loose[x["project"]] = (n | {x["session_id"]}, t + total(x))
+    if loose:
+        print("\nUnattributed (sessions matched to no change, such as design or exploration work):\n")
+        print(md_table(["Project", "Sessions", "Tokens"], [[k, len(n), fmt_tokens(t)] for k, (n, t) in sorted(loose.items())]))
+    return sum(1 for r in rows if r["source"] == "agent" and not r["bot"] and r["pr"] and not r["tokens"])
 
 
 def cmd_stats(args) -> None:
@@ -2070,7 +2482,11 @@ def cmd_stats(args) -> None:
     print("\n### Clean merges by measured size (code lines)\n")
     print(md_table(["Measured size", "Merged", "Clean", "Clean rate"],
                    [[k, n, c, pct(c, n)] for k, (n, c) in total["clean_by_size"].items()]))
+    no_tokens = print_tokens(con, args.project, since, load_rows(con, args.project, since))
     gaps = []
+    if no_tokens:
+        gaps.append(f"{no_tokens} agent changes with a PR but no token data (their transcripts were deleted "
+                    "before a sync, or no session matched them)")
     if total["no_summary"]:
         gaps.append(f"{total['no_summary']} agent changes with a PR but no summary (`change-ledger finish` was not run)")
     if total["no_seen"]:
@@ -2090,7 +2506,9 @@ EXPORT_COLUMNS = ["id", "project", "issue", "issue_title", "title", "kind", "sum
                   "asks_correction", "asks_blocked", "plan_rounds", "plan_rejections", "review_rounds",
                   "review_blocks", "feedback_rounds", "merge_after", "owner_actions", "profile", "model",
                   "effort", "thread", "source", "bot", "created_at", "opened_at", "merged_at", "closed_at",
-                  "hours_to_merge"]
+                  "hours_to_merge", "tokens", "tokens_output", "tokens_cache_read", "tokens_cache_write",
+                  "tokens_input", "token_calls", "token_max_context", "token_subagent_share",
+                  "token_session_count", "token_max_session"]
 
 
 def write_export(con, rows: list[dict], args, out) -> None:
@@ -2129,7 +2547,8 @@ REPORT_COLUMNS = ["id", "project", "issue", "issue_title", "title", "kind", "sum
                   "commits_after_open", "asks", "asks_decision", "asks_context", "asks_access", "asks_correction",
                   "asks_blocked", "plan_rounds", "plan_rejections", "review_rounds", "review_blocks",
                   "feedback_rounds", "merge_after", "owner_actions", "branch", "bot", "source", "model", "effort",
-                  "created_at", "opened_at", "merged_at", "hours_to_merge"]
+                  "created_at", "opened_at", "merged_at", "hours_to_merge", "tokens", "tokens_output",
+                  "token_subagent_share", "token_max_session"]
 
 
 def report_data(con) -> dict:
@@ -2141,6 +2560,7 @@ def report_data(con) -> dict:
         "generated": iso(now_utc()),
         "db": str(db_path()),
         "stale_hours": STALE_HOURS,
+        "token_flag": TOKEN_FLAG,
         "reasons": ASK_REASONS,
         "projects": [dict(p) for p in con.execute("SELECT name, repo, profile, roadmap, synced_at FROM projects ORDER BY name")],
         "changes": [{c: r[c] for c in REPORT_COLUMNS} for r in load_rows(con)],
@@ -2258,10 +2678,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--drop", type=int, metavar="N", help="mark lesson N dropped")
     p.add_argument("--in", dest="where", help="with --applied: the PR or commit that applied it")
 
-    p = add("sync", cmd_sync, "read PRs (state, size, CI, conflicts, merge) and roadmap ratings from GitHub")
+    p = add("sync", cmd_sync, "read PRs (state, size, CI, conflicts, merge) and roadmap ratings from GitHub, "
+            "and token counts from Claude Code's local transcripts")
     p.add_argument("--project", help="one project (default: every known clone)")
     p.add_argument("--limit", type=int, default=100, help="most recent PRs per repo (default 100)")
     p.add_argument("--no-roadmaps", action="store_true", help="skip the roadmap mirror")
+    p.add_argument("--no-tokens", action="store_true", help="skip reading Claude Code's local transcripts")
     p.add_argument("--quiet", action="store_true")
 
     p = add("brief", cmd_brief, "what `start` prints: open PRs with CI, conflicts and edited files, work in progress, open lessons")
