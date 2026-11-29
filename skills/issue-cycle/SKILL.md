@@ -52,7 +52,7 @@ When the roadmap has no rating, the plan gives one, and `finish` records it with
 
 The roadmap changes only at a phase's start and end ("Size and risk" in `workflow.md`):
 - The first issue of a phase: the plan rates every issue of the phase that has no rating, and the PR writes those expected halves into the roadmap.
-- The phase's last open issue: the plan includes running `change-ledger roadmap --write` before the PR and setting the Status of the phase's issues.
+- The phase's last open issue: before the PR, record its seen rating with `change-ledger set --seen-risk <…> --seen-size <…>`, then run `change-ledger roadmap --write` and set the Status of the phase's issues; the plan says so.
 - Any other issue: the PR leaves the roadmap alone, unless Filipe changes the issue's scope in feedback; then update its row in the same commit.
 
 When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).

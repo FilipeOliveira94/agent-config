@@ -190,7 +190,11 @@ class Parsing(unittest.TestCase):
         self.assertEqual(cl.roadmap_updates(text, ledger)[1], [])  # a second run fills nothing
         table = "| Issue 7.2 | Detail |\n| --- | --- |\n| Expected/Seen Size | `Sm/-` |\n"
         filled = cl.roadmap_updates("### 7.2 Updates\n\n" + table, {"7.2": {"seen_size": "Lg"}})[0]
-        self.assertIn("| Expected/Seen Size | Sm/Lg |\n", filled)
+        self.assertIn("| Expected/Seen Size | `Sm/Lg` |\n", filled)  # the code span stays
+        odd = ("| ID | Title | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- | --- |\n"
+               "| P2-01 | Gone | -/- | -/- |\n| P2-02 | Unsure | Med | TBD |\n")
+        both = {"P2-01": {"seen_risk": "Hi", "seen_size": "Lg"}, "P2-02": {"seen_risk": "Hi", "seen_size": "Lg"}}
+        self.assertEqual(cl.roadmap_updates(odd, both), (odd, [], []))  # withdrawn and non-rating cells stay
 
     def test_normalize_pr_marks_bots(self):
         pr = cl.normalize_pr(node(9, "chore(deps): Bump x", "dependabot/npm/x", bot=True))

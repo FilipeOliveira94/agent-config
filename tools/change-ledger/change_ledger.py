@@ -1282,14 +1282,20 @@ def load_issues(con, project: str | None = None) -> list[dict]:
 def roadmap_updates(text: str, ledger: dict[str, dict]) -> tuple[str, list[list[str]], list[list[str]]]:
     """The roadmap text with each empty rating half filled from the ledger; the filled cells and the
     cells whose filled half disagrees with the ledger, each as [issue, field, roadmap cell, ledger cell].
-    A half the roadmap already has is never changed: it is the record people edit."""
+    A half the roadmap already has is never changed: it is the record people edit. Cells that are not
+    a rating, and the -/- of a withdrawn issue, are left alone."""
     lines = text.splitlines(keepends=True)
     changed: list[list[str]] = []
     differ: list[list[str]] = []
     for iid, field, line, n, value in list(roadmap_cells(text)):
         if field not in ("risk", "size") or iid not in ledger:
             continue
-        exp, seen = split_rating(value, RISK_CELL if field == "risk" else SIZE_CELL)
+        pattern = RISK_CELL if field == "risk" else SIZE_CELL
+        if not pattern.match(strip_md(value)):  # not a rating cell (Med, TBD): never touched
+            continue
+        exp, seen = split_rating(value, pattern)
+        if not (exp or seen):  # -/-: a withdrawn issue keeps it
+            continue
         led_exp, led_seen = ledger[iid].get(f"exp_{field}"), ledger[iid].get(f"seen_{field}")
         if (exp and led_exp and exp != led_exp) or (seen and led_seen and seen != led_seen):
             differ.append([iid, field, strip_md(value), f"{led_exp or '-'}/{led_seen or '-'}"])
@@ -1300,7 +1306,8 @@ def roadmap_updates(text: str, ledger: dict[str, dict]) -> tuple[str, list[list[
         raw = lines[line]
         body = raw.rstrip("\r\n")
         parts = re.split(r"(?<!\\)\|", body)  # parts[0] is what precedes the first pipe
-        parts[n + 1] = f" {cell} "
+        old = re.search(r"(Lo|Med|Hi|Sm|Md|Lg|-)\s*/\s*(Lo|Med|Hi|Sm|Md|Lg|-)", parts[n + 1])
+        parts[n + 1] = parts[n + 1][:old.start()] + cell + parts[n + 1][old.end():]  # keeps `code` or **bold**
         lines[line] = "|".join(parts) + raw[len(body):]
         changed.append([iid, field, strip_md(value), cell])
     return "".join(lines), changed, differ
