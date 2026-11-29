@@ -9,8 +9,12 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Skip review:** `<kinds of PR that skip all gates>`, or "none" (docs-only changes always skip `code-reviewer`)
 - **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless")
 - **Model exceptions:** for example "Fable allowed for P3 parser plans", or "none"
+- **Shared resources:** (optional) what parallel worktrees must not share, such as a dev database, a fixed port or a cache folder, and how each one gets its own; or "none"
 
 <!-- Examples
+
+any project with a dev database and E2E tests:
+- Shared resources: the dev database (tests run against `<db>_test_<worktree>`, never the shared one); the E2E server (`E2E_PORT`, or a free port picked at start)
 
 aconta:
 - Profile: reviewed

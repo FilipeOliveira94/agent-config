@@ -106,7 +106,10 @@ Every change (a PR, or work meant to become one) has a row in the change ledger:
 ## T3 threads
 
 - One thread per issue, titled `ISSUEID-short description` (for example `P1-03-account signup`). Never take a second issue into a thread: two issues in one thread is how PRs end up stacked.
-- Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-5 -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
+- Every issue thread works in its own git worktree, on its own branch, never in a project's main checkout. Two threads in one checkout commit into each other's branches. Start the thread in a worktree (the `--worktree` flag below, or "New worktree" in the T3 thread settings). A thread that finds itself in a main checkout moves itself into a worktree before its first edit (`issue-cycle`, step 2).
+- Never switch the branch of a checkout you did not create. `~/.agents` is the live copy that `install.sh` links into `~/.claude`, so it always stays on `main`; agent-config work happens in a worktree like any other repo's.
+- Parallel threads in one repo must not share a dev database, a fixed port or another stateful resource either. The project's "Shared resources" line says how each worktree keeps its own.
+- Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-5 --worktree origin/main --branch <type>/<slug> -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
 - The `t3` CLI has no effort flag: a new thread takes the project's default model and effort in T3 (Opus 5.5, medium). For a Hi or Lg issue, pick high effort in the thread settings when starting it.
 - The prompt names the issue and its rating when the roadmap has one, and says to follow the repo's `AGENTS.md` and the `issue-cycle` skill.
 
@@ -122,7 +125,7 @@ Every change (a PR, or work meant to become one) has a row in the change ledger:
 CodeGraph keeps a local graph of symbols and calls in `.codegraph/` for open-data-platform, aconta and pedsletter. The static sites (dra-victoria-laufer, filipeoliveira-hub) and the asset repos have none. Setup is in agent-config's README.
 
 - In a checkout with `.codegraph/`, ask `codegraph_explore` first about structure: where something is defined, who calls it, what a change reaches. Call it directly in the main thread; one call usually replaces an Explore subagent. Treat the source it returns as read.
-- Use Read and Grep, and the Explore subagent for a large search, for what it does not index (SQL, dbt models, YAML, Markdown, config), for log hunts, and in a checkout without `.codegraph/`, such as a T3 worktree.
+- Use Read and Grep, and the Explore subagent for a large search, for what it does not index (SQL, dbt models, YAML, Markdown, config), for log hunts, and in a checkout without `.codegraph/`, such as an issue worktree.
 - A reply with a staleness banner names files that changed since the last sync: Read those files.
 - Subagents get no MCP tools. A reviewer runs the CLI through Bash: `codegraph callers <symbol>`, `codegraph impact <symbol>`, `codegraph explore "<question>"`.
 - Never read `.codegraph/` itself; a `permissions.deny` rule blocks it.
