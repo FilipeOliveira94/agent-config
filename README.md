@@ -28,7 +28,7 @@ The script is safe to re-run; run it again after a pull that adds or removes a s
 - adds `@~/.agents/claude/workflow.md` to `~/.claude/CLAUDE.md`;
 - adds the keys of `claude/settings.fragment.json` that `~/.claude/settings.json` does not have yet, after a timestamped backup. It never overwrites a value, so a model or effort set with `/model` or `/effort` stays. The file is merged, not linked, because Claude Code rewrites it.
 
-Keep the clone at `~/.agents`, on `main` or on a branch that has these files; the links point into the working tree.
+Keep the clone at `~/.agents`, on `main`; the links point into its working tree, so switching its branch changes every session's setup. Work on agent-config in a worktree, as in any other repo ("T3 threads" in `claude/workflow.md`).
 
 ## Skills
 

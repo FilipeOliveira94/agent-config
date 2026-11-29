@@ -54,18 +54,18 @@ When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) wit
 
 ## 2. Implement
 
-Work in your own worktree ("T3 threads" in `workflow.md`). Before the first edit, and again when you resume an issue, check the checkout with `git rev-parse --git-dir --git-common-dir && git branch --show-current`:
+Work in your own worktree ("T3 threads" in `workflow.md`). Before the first edit, and again when you resume an issue, check the checkout with `git rev-parse --path-format=absolute --git-dir --git-common-dir && git branch --show-current`:
 - The two paths differ in a worktree; when they are equal, you are in the main checkout.
 - The branch is not `main`, and it is not the branch of another change in the `start` brief.
 
 In a main checkout, do not edit and do not switch its branch:
-1. From the checkout's root, keep the worktree folder out of its status: `grep -qx '.claude/worktrees/' .git/info/exclude || echo '.claude/worktrees/' >> .git/info/exclude`. Do it first: inside the worktree, the session refuses git commands that point at another checkout.
+1. Still in the main checkout, fetch and keep the worktree folder out of its status, in one command: `git fetch origin && f=$(git rev-parse --git-path info/exclude) && { grep -qx '.claude/worktrees/' "$f" || echo '.claude/worktrees/' >> "$f"; }`. Do it before the move: inside the worktree, the session refuses git commands it cannot confirm stay there.
 2. Load `EnterWorktree` with ToolSearch and call it with a short name. It creates `.claude/worktrees/<name>` from `origin/main` and moves the session there, so every later command, test and commit runs in the worktree.
 3. Rename the branch it made: `git branch -m <type>/<slug>`. Keep git commands plain in the worktree; the session refuses ones it cannot confirm stay inside it, such as `git -C <path>` or a `$(…)` path.
 
 Outside Claude Code, run `git worktree add -b <type>/<slug> .claude/worktrees/<slug> origin/main` and give every later command that path. `change-ledger finish` still finds the change through the T3 thread; outside T3, pass `--id`.
 
-Branch from an up-to-date `origin/main` (`git fetch` first). A thread started with `--worktree origin/main --branch …` is already on its branch. Prefer not to branch from another open PR's branch: if the issue depends on an open PR, wait for it to merge. If stacking cannot be avoided, follow "Stacked PRs" in `workflow.md`: the PR body says "stacked on #N; retarget to `main` once #N merges", never "merge #N first".
+Branch from an up-to-date `origin/main`. A thread started with `--worktree origin/main --branch …` is already on its branch; run `git fetch origin && git rebase origin/main` before the first edit, since T3 branched from whatever `origin/main` was then. Prefer not to branch from another open PR's branch: if the issue depends on an open PR, wait for it to merge. If stacking cannot be avoided, follow "Stacked PRs" in `workflow.md`: the PR body says "stacked on #N; retarget to `main` once #N merges", never "merge #N first".
 
 Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
 
