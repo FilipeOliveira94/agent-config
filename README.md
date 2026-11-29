@@ -50,10 +50,10 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 | `finish` | When the PR opens, and after each feedback round: records what the PR text lists under "Questions and decisions", the summary (the first paragraph of its Summary) and the seen rating, then prints the PR's CI and conflicts. A second run brings the record in line with the section: lines already recorded keep their time, lessons keep their number, and what `log` wrote stays. When the file is gone, it reads the PR text from GitHub |
 | `brief` | What `start` prints for the repo in the working directory: open PRs with CI, conflicts, merge order and edited files; work in progress, with changes idle for 3 days flagged; open lessons; last 30 days. Syncs that project first |
 | `set`, `log`, `lesson` | Corrections: one field, or one event. An event added with `log` counts on top of the PR text, so never log a line the PR text already lists. `lesson` also lists lessons and marks one applied or dropped |
-| `sync` | Reads PRs (state, lines, CI, conflicts, commits after opening, merge time) and roadmap ratings. Finds every clone under `~` owned by the `gh` user, PRs nobody logged included. Warns about a PR merged in the last 30 days whose merge commit is not on the default branch (a stacked PR merged into a branch that had already merged) |
+| `sync` | Reads PRs (state, lines, CI, conflicts, commits after opening, merge time) and roadmap ratings. Finds every clone under `~` owned by the `gh` user, PRs nobody logged included. Warns about a PR merged in the last 30 days whose merge commit is not on the default branch (a stacked PR merged into a branch that had already merged). Also reads Claude Code's transcripts for token counts (`--no-tokens` skips it) |
 | `roadmap` | At a phase's start and end: compares the roadmap in the working tree with the ledger and prints each empty rating half the ledger can fill, and the filled cells the ledger disagrees with (left as is); `--write` saves the filled halves. Between those, issue PRs leave the roadmap alone and the ledger holds the ratings |
 | `list`, `show <id>` | Recent changes as a table; one change with its event history |
-| `stats` | Merge rate, clean merges, time to merge, rework, questions by reason, estimate accuracy, data gaps |
+| `stats` | Merge rate, clean merges, time to merge, rework, questions by reason, estimate accuracy, tokens per change (by rating, outcome and review rounds; sessions over 100M; unattributed sessions), data gaps |
 | `report` | Writes `~/.local/share/change-ledger/report.html`, a self-contained dashboard with filters by project and period |
 | `export` | Changes as CSV, or changes, events, lessons and roadmap issues as JSON |
 
@@ -74,6 +74,7 @@ What a change records:
 | Plan rounds and rejections, review rounds and blocks | `finish`, from the PR text | Where rework came from before the PR |
 | Merge after, owner actions | `finish` | Merge order and the step Filipe takes at merge, shown in `brief` |
 | Model, effort, T3 thread, profile | `start`, from the session | The model policy in practice (Fable on at most 10% of issues), effort against outcome, the thread to reopen |
+| Tokens | Sync, from Claude Code's transcripts under `~/.claude/projects` (subagent transcripts included) | Fresh input, output, cache reads and writes, calls, largest context, subagent share and models per change. A session matches a change by the session id `start` and `finish` record, then by the T3 thread (read-only from T3's state database), then by a feature branch it ran on; sessions that match nothing count as the project's unattributed total. A call written as several entries counts once. Totals stay after Claude Code deletes the transcripts (`cleanupPeriodDays`) |
 | Opened, merged, time to merge | Sync | How long PRs wait. Opened is when the PR was up for review: for a draft, when it was marked ready |
 | Lessons | `lesson for …` lines in the PR text, through `finish` | What would have prevented a question or a rework round, where the fix belongs, and the PR that applied it |
 
@@ -87,6 +88,7 @@ Definitions:
 The data lives in `~/.local/share/change-ledger/ledger.db` (set `CHANGE_LEDGER_DB` to move it), outside every repo, and stays on this machine.
 - **GitHub:** read only. The tool runs GraphQL queries for PRs and `gh api` GETs for `ROADMAP.md` and `AGENTS.md`. It never posts, comments or uploads.
 - **PR text:** each change's file sits in the checkout's git folder (`.git/…/change-ledger-<id>.md`), so it is never committed. Its "Questions and decisions" section is published with the PR, so it never holds secrets or personal data.
+- **Transcripts:** read locally (`CHANGE_LEDGER_TRANSCRIPTS` moves the folder). The ledger stores counts per session, plus the branch names, model ids and timestamps it matches on; never message text, tool input or working directories.
 - **Report:** makes no network requests. From Windows, open `\\wsl.localhost\Ubuntu\home\<user>\.local\share\change-ledger\report.html`.
 - **Repos:** set `CHANGE_LEDGER_ROOTS` and `CHANGE_LEDGER_OWNERS` to change which clones it scans.
 - **Tests:** `python3 -m unittest discover -s tools/change-ledger`.

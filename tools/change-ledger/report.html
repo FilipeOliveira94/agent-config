@@ -134,6 +134,7 @@ tbody tr:hover { background: var(--wash); }
 .st-warning { color: var(--warning); }
 .st-critical { color: var(--critical); }
 .empty { color: var(--ink-2); font-size: 13px; padding: 6px 0; }
+.muted { color: var(--ink-2); }
 dl.defs { display: grid; grid-template-columns: minmax(130px, 200px) minmax(0, 1fr); gap: 6px 16px; margin: 8px 0 0; font-size: 13px; }
 dl.defs dt { font-weight: 600; }
 dl.defs dd { margin: 0; color: var(--ink-2); }
@@ -440,6 +441,15 @@ button.more { font: inherit; font-size: 13px; color: var(--link); background: no
       el("div", { class: "table-wrap" }, sizes));
   }
 
+  const fmtTokens = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${n}`);
+  function tokensCell(r) {
+    if (!r.tokens) return r.source === "agent" && r.pr && !r.bot ? el("span", { class: "muted", title: "no transcript matched this change", text: "no data" }) : "–";
+    const share = r.token_subagent_share ? `, subagents ${Math.round(r.token_subagent_share * 100)}%` : "";
+    const flag = r.token_max_session > D.token_flag;
+    return el("span", { title: `output ${fmtTokens(r.tokens_output)}${share}${flag ? `; a session over ${fmtTokens(D.token_flag)}` : ""}`,
+      text: `${fmtTokens(r.tokens)}${flag ? " ⚑" : ""}` });
+  }
+
   const COLUMNS = [
     { key: "id", label: "#", num: true, sort: (r) => r.id, cell: (r) => `#${r.id}` },
     { key: "project", label: "Project", sort: (r) => r.project, cell: (r) => r.project },
@@ -459,6 +469,7 @@ button.more { font: inherit; font-size: 13px; color: var(--link); background: no
     { key: "rework", label: "Rework commits", num: true, sort: (r) => r.commits_after_open ?? -1, cell: (r) => r.commits_after_open ?? "–" },
     { key: "opened", label: "Opened", num: true, sort: (r) => Date.parse(r.opened_at || r.created_at), cell: (r) => fmtDate(r.opened_at || r.created_at) },
     { key: "merge", label: "To merge", num: true, sort: (r) => r.hours_to_merge ?? Infinity, cell: (r) => fmtHours(r.hours_to_merge) },
+    { key: "tokens", label: "Tokens", num: true, sort: (r) => r.tokens ?? -1, cell: tokensCell },
   ];
 
   function renderChanges(rows) {
