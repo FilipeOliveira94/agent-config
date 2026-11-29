@@ -1039,7 +1039,7 @@ def pr_fields(pr: dict) -> dict:
     if opened:
         for commit in commits:
             if ((commit.get("parents") or {}).get("totalCount") or 0) > 1:
-                continue  # a merge of the base branch: a conflict or a catch-up, which sync records apart
+                continue  # a merge commit catches up with the base branch; a conflict shows in `mergeable` instead
             when = parse_ts(commit.get("authoredDate"))
             if when and when > opened + timedelta(seconds=90):
                 after += 1
