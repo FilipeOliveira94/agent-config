@@ -177,6 +177,27 @@ class Parsing(unittest.TestCase):
                                          "risk": ("Med", "Med"), "size": ("Sm", "Lg")})
         self.assertNotIn("ADR-001", issues)
 
+    def test_roadmap_updates_fill_only_empty_halves(self):
+        ledger = {"P1-04": {"exp_size": "Md", "seen_risk": "Med", "seen_size": "Md"},
+                  "P1-03": {"seen_risk": "Hi"},  # already in the roadmap
+                  "7.2": {"seen_size": "Md"}, "9.9": {"seen_risk": "Lo"}}  # 9.9 is not in the roadmap
+        text, changed, differ = cl.roadmap_updates(ROADMAP, ledger)
+        self.assertEqual(changed, [["P1-04", "risk", "Lo/-", "Lo/Med"], ["P1-04", "size", "Sm/-", "Sm/Md"]])
+        self.assertEqual(differ, [["P1-04", "size", "Sm/-", "Md/Md"], ["7.2", "size", "Sm/Lg", "-/Md"]])
+        self.assertIn("| P1-04 | Password reset | P1-03 | Lo/Med | Sm/Md | Not started | Reset by email |\n", text)
+        before, after = ROADMAP.splitlines(), text.splitlines()
+        self.assertEqual([n for n, (x, y) in enumerate(zip(before, after)) if x != y], [5])
+        self.assertEqual(cl.roadmap_updates(text, ledger)[1], [])  # a second run fills nothing
+        table = "| Issue 7.2 | Detail |\n| --- | --- |\n| Expected/Seen Size | `Sm/-` |\n"
+        filled = cl.roadmap_updates("### 7.2 Updates\n\n" + table, {"7.2": {"seen_size": "Lg"}})[0]
+        self.assertIn("| Expected/Seen Size | `Sm/Lg` |\n", filled)  # the code span stays
+        odd = ("| ID | Title | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- | --- |\n"
+               "| P2-01 | Gone | -/- | -/- |\n| P2-02 | Unsure | Med | TBD |\n")
+        both = {"P2-01": {"seen_risk": "Hi", "seen_size": "Lg"}, "P2-02": {"seen_risk": "Hi", "seen_size": "Lg"}}
+        self.assertEqual(cl.roadmap_updates(odd, both), (odd, [], []))
+        split = "| ID | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- |\n| P2-03 | `Lo`/`-` | **Sm**/- |\n"
+        self.assertIn("| P2-03 | Lo/Hi | Sm/Lg |", cl.roadmap_updates(split, {"P2-03": both["P2-01"]})[0])  # withdrawn and non-rating cells stay
+
     def test_normalize_pr_marks_bots(self):
         pr = cl.normalize_pr(node(9, "chore(deps): Bump x", "dependabot/npm/x", bot=True))
         self.assertEqual(pr["author"]["login"], "app/dependabot")
@@ -371,6 +392,32 @@ class Flow(unittest.TestCase):
         before = len(self.query("SELECT id FROM events"))
         self.run_cli("sync")  # nothing changed on GitHub: no new events
         self.assertEqual(len(self.query("SELECT id FROM events")), before)
+
+    def test_stats_and_the_roadmap_command_read_the_seen_half_from_the_ledger(self):
+        (self.repo / "ROADMAP.md").write_text(ROADMAP)
+        self.run_cli("start", "--issue", "P1-04", "--title", "Password reset", "--kind", "feat",
+                     "--risk", "Lo", "--size", "Sm")
+        self.fake.prs = [node(6, "feat(P1-04): password reset", "feat/p1-04", created=-2, commits=(-2.2,))]
+        self.git("checkout", "-q", "-b", "feat/p1-04")
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.run_cli("finish", "--seen-risk", "Med", "--seen-size", "Sm")
+        with closing(cl.connect()) as con:
+            cl._CONNECTIONS.remove(con)
+            for status, risk in (("abandoned", None), ("merged", "Lo")):  # a dropped attempt, a follow-up PR
+                con.execute("INSERT INTO changes(project, issue, title, status, seen_risk, created_at, updated_at) "
+                            "VALUES ('demo', 'P1-04', 'x', ?, ?, ?, ?)", (status, risk, ts(-1), ts(-1)))
+            con.commit()
+            issues = {r["issue"]: r for r in cl.load_issues(con, "demo")}
+        self.assertEqual((issues["P1-04"]["exp_risk"], issues["P1-04"]["seen_risk"]), ("Lo", "Med"))
+        self.assertEqual(issues["P1-03"]["seen_risk"], "Hi")  # roadmap-only issues still count
+        risk = cl.summarize([], list(issues.values()))["risk_est"]
+        self.assertEqual(risk, {"total": 3, "right": 1, "under": 2, "over": 0})
+        out = self.run_cli("roadmap")
+        self.assertIn("| P1-04 | Risk | Lo/- | Lo/Med |", out)
+        self.assertEqual((self.repo / "ROADMAP.md").read_text(), ROADMAP)  # no --write, no change
+        self.run_cli("roadmap", "--write")
+        self.assertEqual(cl.parse_roadmap((self.repo / "ROADMAP.md").read_text())["P1-04"]["risk"], ("Lo", "Med"))
+        self.assertIn("no empty rating half", self.run_cli("roadmap"))
 
     def test_sync_warns_about_a_merge_that_never_reached_main(self):
         self.fake.prs = [

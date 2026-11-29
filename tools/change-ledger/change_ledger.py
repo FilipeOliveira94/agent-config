@@ -930,13 +930,13 @@ def table_cells(line: str) -> list[str] | None:
     return [c.strip() for c in re.split(r"(?<!\\)\|", text)]
 
 
-def parse_roadmap(text: str) -> dict[str, dict]:
-    """Issue ID -> {title, risk: (exp, seen), size: (exp, seen), status}.
+def roadmap_cells(text: str):
+    """Yield (issue ID, field, line number, cell index, value) for each roadmap cell an issue owns.
 
-    Reads both layouts in use: issue tables with "Expected/Seen Risk" and "Expected/Seen Size"
-    columns, and one key/value table per issue under a heading that starts with the ID.
+    Field is title, status, risk or size. Reads both layouts in use: issue tables with "Expected/Seen
+    Risk" and "Expected/Seen Size" columns, and one key/value table per issue under a heading that
+    starts with the ID (its title comes from the heading, with line number None).
     """
-    issues: dict[str, dict] = {}
     lines = text.splitlines()
     heading: tuple[str, str] | None = None
     i = 0
@@ -952,8 +952,8 @@ def parse_roadmap(text: str) -> dict[str, dict]:
         if cells and "Expected/Seen Risk" in cells and "Expected/Seen Size" in cells:
             col = {strip_md(c): n for n, c in enumerate(cells)}
             id_col = col.get("ID", col.get("Issue", 0))
-            title_col, status_col = col.get("Title"), col.get("Status")
-            risk_col, size_col = col["Expected/Seen Risk"], col["Expected/Seen Size"]
+            fields = [(f, col.get(name)) for f, name in (("title", "Title"), ("status", "Status"),
+                                                         ("risk", "Expected/Seen Risk"), ("size", "Expected/Seen Size"))]
             i += 1
             while i < len(lines):
                 row = table_cells(lines[i])
@@ -963,27 +963,33 @@ def parse_roadmap(text: str) -> dict[str, dict]:
                 if all(re.fullmatch(r":?-{3,}:?", c) for c in row if c):
                     continue
                 iid = norm_issue(strip_md(row[id_col])) if id_col < len(row) else None
-                if not iid or len(row) <= max(risk_col, size_col):
+                if not iid or len(row) <= max(col["Expected/Seen Risk"], col["Expected/Seen Size"]):
                     continue
-                rec = issues.setdefault(iid, {})
-                if title_col is not None and title_col < len(row):
-                    rec["title"] = strip_md(row[title_col])
-                if status_col is not None and status_col < len(row):
-                    rec["status"] = strip_md(row[status_col])
-                rec["risk"] = split_rating(row[risk_col], RISK_CELL)
-                rec["size"] = split_rating(row[size_col], SIZE_CELL)
+                for field, n in fields:
+                    if n is not None and n < len(row):
+                        yield iid, field, i - 1, n, row[n]
             continue
         if cells and heading and len(cells) >= 2:
-            key = strip_md(cells[0])
-            if key in ("Expected/Seen Risk", "Expected/Seen Size", "Status"):
-                rec = issues.setdefault(heading[0], {"title": heading[1]})
-                if key == "Status":
-                    rec["status"] = strip_md(cells[1])
-                elif key == "Expected/Seen Risk":
-                    rec["risk"] = split_rating(cells[1], RISK_CELL)
-                else:
-                    rec["size"] = split_rating(cells[1], SIZE_CELL)
+            field = {"Expected/Seen Risk": "risk", "Expected/Seen Size": "size", "Status": "status"}.get(strip_md(cells[0]))
+            if field:
+                yield heading[0], "title", None, None, heading[1]
+                yield heading[0], field, i, 1, cells[1]
         i += 1
+
+
+def parse_roadmap(text: str) -> dict[str, dict]:
+    """Issue ID -> {title, risk: (exp, seen), size: (exp, seen), status}."""
+    issues: dict[str, dict] = {}
+    for iid, field, line, _, value in roadmap_cells(text):
+        rec = issues.setdefault(iid, {})
+        if field == "risk":
+            rec["risk"] = split_rating(value, RISK_CELL)
+        elif field == "size":
+            rec["size"] = split_rating(value, SIZE_CELL)
+        elif field == "title" and line is None:  # from the heading: only names an issue it opens
+            rec.setdefault("title", strip_md(value))
+        else:
+            rec[field] = strip_md(value)
     return issues
 
 
@@ -1235,10 +1241,79 @@ def load_rows(con, project: str | None = None, since: str | None = None) -> list
     return [dict(r) for r in con.execute(query, params)]
 
 
-def load_issues(con, project: str | None = None) -> list[dict]:
+RATING_FIELDS = ("exp_risk", "seen_risk", "exp_size", "seen_size")
+
+
+def ledger_ratings(con, project: str | None = None) -> dict[tuple[str, str], dict]:
+    """(project, issue) -> the ledger's rating halves, each from the oldest change that has it.
+
+    The oldest change is the issue's own PR; later ones are follow-ups (a fix, "record as verified").
+    Closed and abandoned changes are left out, so a dropped attempt never hides a rating."""
+    query = ("SELECT project, issue, " + ", ".join(RATING_FIELDS) + " FROM changes WHERE issue IS NOT NULL "
+             "AND status NOT IN ('closed', 'abandoned')")
+    params: list = []
     if project:
-        return [dict(r) for r in con.execute("SELECT * FROM issues WHERE project = ?", (project,))]
-    return [dict(r) for r in con.execute("SELECT * FROM issues")]
+        query += " AND project = ?"
+        params.append(project)
+    out: dict[tuple[str, str], dict] = {}
+    for r in con.execute(query + " ORDER BY id", params):
+        rec = out.setdefault((r["project"], r["issue"]), {})
+        for f in RATING_FIELDS:
+            if r[f] and f not in rec:
+                rec[f] = r[f]
+    return out
+
+
+def load_issues(con, project: str | None = None) -> list[dict]:
+    """Roadmap issues (the mirror), with each rating half the roadmap leaves empty taken from the ledger.
+
+    The seen half lives in the ledger until a phase-end PR writes it into the roadmap."""
+    if project:
+        rows = [dict(r) for r in con.execute("SELECT * FROM issues WHERE project = ?", (project,))]
+    else:
+        rows = [dict(r) for r in con.execute("SELECT * FROM issues")]
+    ledger = ledger_ratings(con, project)
+    for r in rows:
+        for f, value in ledger.get((r["project"], r["issue"]), {}).items():
+            r[f] = r[f] or value
+    return rows
+
+
+def roadmap_updates(text: str, ledger: dict[str, dict]) -> tuple[str, list[list[str]], list[list[str]]]:
+    """The roadmap text with each empty rating half filled from the ledger; the filled cells and the
+    cells whose filled half disagrees with the ledger, each as [issue, field, roadmap cell, ledger cell].
+    A half the roadmap already has is never changed: it is the record people edit. Cells that are not
+    a rating, and the -/- of a withdrawn issue, are left alone."""
+    lines = text.splitlines(keepends=True)
+    changed: list[list[str]] = []
+    differ: list[list[str]] = []
+    for iid, field, line, n, value in list(roadmap_cells(text)):
+        if field not in ("risk", "size") or iid not in ledger:
+            continue
+        pattern = RISK_CELL if field == "risk" else SIZE_CELL
+        if not pattern.match(strip_md(value)):  # not a rating cell (Med, TBD): never touched
+            continue
+        exp, seen = split_rating(value, pattern)
+        if not (exp or seen):  # -/-: a withdrawn issue keeps it
+            continue
+        led_exp, led_seen = ledger[iid].get(f"exp_{field}"), ledger[iid].get(f"seen_{field}")
+        if (exp and led_exp and exp != led_exp) or (seen and led_seen and seen != led_seen):
+            differ.append([iid, field, strip_md(value), f"{led_exp or '-'}/{led_seen or '-'}"])
+        new_exp, new_seen = exp or led_exp, seen or led_seen
+        if (new_exp, new_seen) == (exp, seen):
+            continue
+        cell = f"{new_exp or '-'}/{new_seen or '-'}"
+        raw = lines[line]
+        body = raw.rstrip("\r\n")
+        parts = re.split(r"(?<!\\)\|", body)  # parts[0] is what precedes the first pipe
+        old = re.search(r"(Lo|Med|Hi|Sm|Md|Lg|-)\s*/\s*(Lo|Med|Hi|Sm|Md|Lg|-)", parts[n + 1])
+        if old:  # keeps `code` or **bold** around the rating
+            parts[n + 1] = parts[n + 1][:old.start()] + cell + parts[n + 1][old.end():]
+        else:  # decoration inside the rating (`Lo`/`-`): the cell is written plain
+            parts[n + 1] = f" {cell} "
+        lines[line] = "|".join(parts) + raw[len(body):]
+        changed.append([iid, field, strip_md(value), cell])
+    return "".join(lines), changed, differ
 
 
 def open_asks(con, project: str | None = None) -> list[dict]:
@@ -1834,6 +1909,33 @@ def cmd_brief(args) -> None:
     print(brief_text(con, project["name"]))
 
 
+def cmd_roadmap(args) -> None:
+    con = connect()
+    project, info = here(con, args.project)
+    if not info:
+        die("run inside the project's checkout: the roadmap is read from its working tree", 2)
+    top = Path(info[2])
+    path = next((top / p for p in ROADMAP_PATHS if (top / p).exists()), None)
+    if path is None:
+        die(f"no roadmap in {top} ({' or '.join(ROADMAP_PATHS)})", 2)
+    ledger = {issue: rec for (proj, issue), rec in ledger_ratings(con, project["name"]).items()}
+    text, changed, differ = roadmap_updates(path.read_text(), ledger)
+    if differ:
+        print("Filled in the roadmap and different in the ledger (left as is; fix by hand if the roadmap is wrong):\n")
+        print(md_table(["Issue", "Rating", "Roadmap", "Ledger"],
+                       [[iid, f.capitalize(), old, new] for iid, f, old, new in differ]) + "\n")
+    if not changed:
+        print(f"{path.relative_to(top)} has no empty rating half the ledger can fill")
+        return
+    print(md_table(["Issue", "Rating", "Roadmap", "Filled"],
+                   [[iid, f.capitalize(), old, new] for iid, f, old, new in changed]))
+    if args.write:
+        path.write_text(text)
+        print(f"\nwrote {len(changed)} cells to {path.relative_to(top)}")
+    else:
+        print("\nrun again with --write to update the file")
+
+
 LIST_HEADERS = ["Change", "Project", "Issue", "Title", "Outcome", "Expected/Seen Risk", "Expected/Seen Size",
                 "Code lines", "PR", "CI", "Questions", "Rework commits", "Opened", "To merge"]
 
@@ -2139,6 +2241,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("brief", cmd_brief, "what `start` prints: open PRs with CI, conflicts and edited files, work in progress, open lessons")
     p.add_argument("--project")
     p.add_argument("--no-sync", action="store_true", help="do not refresh this project's PRs first")
+
+    p = add("roadmap", cmd_roadmap, "the checkout's roadmap against the ledger "
+            "(phase start and end): fills empty rating halves from the ledger; --write saves them")
+    p.add_argument("--project")
+    p.add_argument("--write", action="store_true", help="update the roadmap file in the working tree")
 
     p = add("list", cmd_list, "table of recent changes")
     p.add_argument("--project")
