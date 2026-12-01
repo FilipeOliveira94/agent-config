@@ -26,6 +26,7 @@ Between the two, keep the PR text in the file `start` printed. Under its "Questi
   - BLOCK and CHANGES NEEDED count as blocking rounds. A reviewer that answers in other words, such as ACCEPT WITH NOTES or REJECT, is still read (as APPROVED or CHANGES NEEDED), but write the defined word.
 - Each change he asks for after the PR opened, in review or in the thread: `- feedback: <what he asked>`.
 - Each commit you push after the PR opened that he did not ask for (a missed step, a fix you found, a late review round): a `- lesson for …` line on what would have caught it before the PR opened. A merge of `main` into the branch needs no line.
+- Each bug or issue found during the work that got a roadmap row and a GitHub issue ("GitHub issues" in `workflow.md`): `- new issue: <ID> #<N>: <how it was found>`.
 - When a question, a feedback round or a second review round could have been avoided: `- lesson for <AGENTS.md, workflow.md, the issue, a test, CI>: <what would have prevented it>`.
 
 The section is published with the PR, so Filipe sees it in review. Never put secrets or personal data in it.
@@ -41,7 +42,7 @@ Every issue carries a Size (Sm, Md, Lg) and a Risk (Lo, Med, Hi) on the scale in
 
 ## 0. Start
 
-With your first reads of the issue, run `change-ledger start --issue <ID> --title "<issue title>" --kind <feat|fix|docs|chore|…> --model <your model id>`. Add `--risk <Lo|Med|Hi> --size <Sm|Md|Lg>` when the roadmap has no rating and you already have one. It records the change with the T3 thread and effort, creates the PR text file, prints a `Dev:` line with your model, effort and rating (plus a warning when a Hi or Lg change runs below high), and prints the brief: open PRs with their CI, conflicts, merge order and the files they edit, work in progress, and the project's open lessons. Use the brief in the plan:
+With your first reads of the issue, run `change-ledger start --issue <ID> --title "<issue title>" --kind <feat|fix|docs|chore|…> --model <your model id>`. Add `--risk <Lo|Med|Hi> --size <Sm|Md|Lg>` when the roadmap has no rating and you already have one. It records the change with the T3 thread and effort, creates the PR text file, prints a `Dev:` line with your model, effort and rating (plus a warning when a Hi or Lg change runs below high), prints the issue's GitHub issue number (or how to create a missing one), and prints the brief: open PRs with their CI, conflicts, merge order and the files they edit, work in progress, and the project's open lessons. Use the brief in the plan:
 - An open PR that edits the same files (often `ROADMAP.md` or `PROJECT_STATUS.md`) will conflict with this branch: name it in the plan and keep your edits to those files small.
 - Check the plan against each open lesson.
 
@@ -83,6 +84,8 @@ Branch from an up-to-date `origin/main`. A thread started with `--worktree origi
 
 Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
 
+A bug or issue found along the way that is not this issue's acceptance: add its row to the roadmap and create its GitHub issue in the same change ("GitHub issues" in `workflow.md`), then add its `- new issue:` line. Do not fix it in this PR unless the acceptance needs it.
+
 ## 3. Verify
 
 - Run the project's checks and tests. A check that was not run is not a pass; record the command and the output.
@@ -111,7 +114,8 @@ Conventional commits, push of the branch and a PR. Write the PR text in the file
 - the rating (Size and Risk), expected and seen, and whether it changed along the way. `finish --seen-risk --seen-size` records the seen half; the roadmap gets it at the end of the phase;
 - checks and tests run, with the relevant output;
 - each reviewer's final verdict, or which gates were skipped and why;
-- what stays open or was left out.
+- what stays open or was left out;
+- `Closes #<N>` for each GitHub issue the PR completes (the number `start` printed), and `Refs #<N>` for one it only advances. Filipe's merge closes them; no agent closes an issue.
 
 Once the title and body are written, run the `plain-voice` skill (engineering register) over them.
 
