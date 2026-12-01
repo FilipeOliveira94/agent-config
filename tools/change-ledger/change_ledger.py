@@ -1053,7 +1053,7 @@ def parse_roadmap(text: str) -> dict[str, dict]:
         elif field == "title":
             rec["title"] = ISSUE_LINK_SUFFIX.sub("", strip_md(value))
         elif field == "acceptance":
-            rec["acceptance"] = strip_md(value).replace("\\|", "|")
+            rec["acceptance"] = value.strip().replace("\\|", "|")  # markdown kept: `@scope/pkg` stays code, not a mention
         else:
             rec[field] = strip_md(value)
     return issues
@@ -1221,21 +1221,21 @@ def cmd_issues(args) -> None:
         print(md_table(["Title", "Labels"], rows))
         print("\nrun again with --yes to create them")
         return
-    have = {item["name"] for item in json.loads(gh(["label", "list", "-R", repo, "--limit", "1000",
-                                                    "--json", "name"]) or "[]")}
+    have = {item["name"].lower() for item in json.loads(gh(["label", "list", "-R", repo, "--limit", "1000",
+                                                            "--json", "name"]) or "[]")}  # GitHub ignores case
     print(f"{repo} ({visibility}):")
     made = 0
     for iid, rec in todo:
         labels = issue_labels(iid, rec)
         for label in labels:
-            if label not in have:
-                gh(["label", "create", label, "-R", repo, "--color", LABEL_COLORS[label.split(":")[0]]])
-                have.add(label)
+            if label.lower() not in have:
+                gh(["label", "create", label, "-R", repo, "--color", LABEL_COLORS[label.split(":")[0]]], retries=0)
+                have.add(label.lower())
         argv = ["issue", "create", "-R", repo, "--title", f"{iid}: {rec['title']}",
                 "--body", issue_body(iid, rec, rel)]
         for label in labels:
             argv += ["--label", label]
-        url = gh(argv).strip()
+        url = gh(argv, retries=0).strip()  # a retry after a lost response would make a duplicate
         made += 1
         print(f"  {iid}: {url}")
     print(f"created {plural(made, 'issue')}")

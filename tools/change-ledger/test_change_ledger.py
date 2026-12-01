@@ -220,7 +220,7 @@ class Parsing(unittest.TestCase):
         self.assertEqual(sorted(issues), ["P0-01", "P0-02"])  # the linked ID and the plain one
         self.assertEqual(issues["P0-01"]["title"], "CI on every PR")
         self.assertEqual(issues["P0-01"]["risk"], ("Med", "Med"))
-        self.assertEqual(issues["P0-01"]["acceptance"], "Runs validate | e2e")  # Scope stands in, pipe unescaped
+        self.assertEqual(issues["P0-01"]["acceptance"], "Runs `validate` | e2e")  # Scope stands in, pipe unescaped
         self.assertEqual(cl.parse_roadmap(ROADMAP)["P1-04"]["acceptance"], "Reset by email")
         hub = "| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status |\n| --- | --- | --- | --- | --- |\n" \
               "| I-14 | Case study ([#29](https://github.com/acme/demo/issues/29)) | Hi/- | Lg/- | Not started |\n"
@@ -637,7 +637,7 @@ class Flow(unittest.TestCase):
     def test_issues_create_is_a_dry_run_until_yes_and_then_idempotent(self):
         (self.repo / "ROADMAP.md").write_text(self.ISSUES_ROADMAP)
         self.fake.issue(14, "P1-07: Sessions")
-        self.fake.labels |= {"risk:Lo"}
+        self.fake.labels |= {"Risk:Lo"}  # GitHub label names ignore case
         out = self.run_cli("issues", "--create")
         self.assertIn("acme/demo (PUBLIC)", out)
         self.assertIn("would create 2 issues", out)
