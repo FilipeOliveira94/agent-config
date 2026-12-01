@@ -9,6 +9,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Skip review:** `<kinds of PR that skip all gates>`, or "none" (docs-only changes always skip `code-reviewer`)
 - **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless")
 - **Model exceptions:** for example "Fable allowed for P3 parser plans", or "none"
+- **Roadmap rows:** (optional) `phase` (the default: issue PRs leave roadmap rows alone; the phase-end PR sets Status) or `per issue` (each issue PR sets its own row's Status)
 - **Shared resources:** (optional) what parallel worktrees must not share, such as a dev database, a fixed port or a cache folder, and how each one gets its own; or "none"
 
 <!-- Examples
@@ -23,6 +24,7 @@ aconta:
 - Extra reviewers: `migration-reviewer` for migrations or any new table, column or index; `privacy-auditor` for imports, llm_gateway, logging, identity, audit or admin. The global `code-reviewer` also reports on the hard-rule checklist in .claude/review-checklist.md.
 - Skip review: none
 - Model exceptions: none
+- Roadmap rows: per issue
 
 pedsletter:
 - Profile: reviewed
