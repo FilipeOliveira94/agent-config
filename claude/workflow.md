@@ -144,6 +144,14 @@ Every roadmap issue that is not done (Status Delivered, Verified or Withdrawn) h
 - `change-ledger finish` prints a `not ready to merge` line while any of these holds.
 - A check that cannot pass for a reason outside the PR (a broken runner, an outage, a timeout caused elsewhere) is not the dev's to wave through. The dev adds a `- blocked:` line under "Questions and decisions" naming the check, the cause and the issue that fixes it (filed as "A bug or issue found during the work" when none exists), and hands back the PR as blocked, not as ready. Whether to merge anyway is Filipe's.
 
+## CI
+
+- Each project's PR workflow starts with a `changes` job that lists the PR's files against its base. The heavy jobs (tests, build, lint) have `needs: changes` and run only when a file outside the docs list changed. The template is `claude/templates/ci-docs-skip.yml`.
+- The docs list: `**/*.md`, `docs/**`, `.claude/**`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`. Everything else runs the full CI, including workflow files, lockfiles and config. Pushes to `main` always run everything.
+- Skip at job level, never with a workflow `paths-ignore`: a skipped job still reports a check, while a filtered workflow reports none, and a required check that never reports stays pending.
+- A skipped check counts as green under "Merge handoff". `changes` is itself a required check; when it fails it stays red, so the PR is not ready. A skipped matrix job reports one check without its matrix suffix, so a required matrix leg needs an aggregate job, with `if: always()` and failing on a failed leg, as the required check instead (example in the template).
+- A project's "Agent workflow" block may narrow, extend or opt out of the docs list in a `CI docs list:` line, for example when its `.md` files are built site content, prompts or test fixtures.
+
 ## Code index
 
 CodeGraph keeps a local graph of symbols and calls in `.codegraph/` for open-data-platform, aconta and pedsletter. The static sites (dra-victoria-laufer, filipeoliveira-hub) and the asset repos have none. Setup is in agent-config's README.

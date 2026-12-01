@@ -10,6 +10,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless")
 - **Model exceptions:** for example "Fable allowed for P3 parser plans", or "none"
 - **Roadmap rows:** (optional) `phase` (the default: issue PRs leave roadmap rows alone; the phase-end PR sets Status) or `per issue` (each issue PR sets its own row's Status)
+- **CI docs list:** (optional) the default from "CI" in `workflow.md`, the paths added or removed, or "none" (heavy jobs run on every PR)
 - **Shared resources:** (optional) what parallel worktrees must not share, such as a dev database, a fixed port or a cache folder, and how each one gets its own; or "none"
 
 <!-- Examples
