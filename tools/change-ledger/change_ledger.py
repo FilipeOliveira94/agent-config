@@ -1085,6 +1085,7 @@ DONE_STATUSES = {"delivered", "verified", "withdrawn", "done", "merged", "closed
 GH_TITLE_ID = re.compile(r"^\s*(" + ISSUE_RE + r")\s*:")
 PHASE_PREFIX = re.compile(r"^([A-Za-z]*\d+)[-.]")
 CLOSING = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#{n}\b"
+LINKING = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s*:?\s+#{n}\b"  # closes it, or only advances it
 LABEL_COLORS = {"phase": "1d76db", "risk": "d93f0b", "size": "0e8a16"}
 
 
@@ -2239,6 +2240,46 @@ def record_notes(con, row, notes: list[str]) -> None:
             con.execute("DELETE FROM lessons WHERE id = ?", (lesson["id"],))
 
 
+def require_issue_link(con, row, args, text: str | None, origin: str | None) -> None:
+    """Exit before anything is recorded when the change's roadmap issue has a GitHub issue and the PR text
+    neither closes nor refs it. When the issue cannot be confirmed (no lookup under --no-sync, or the lookup
+    failed), fail too: --no-issue-link "<why>" is the one way past, for a PR that deliberately links nothing."""
+    iid = row["issue"]
+    if not iid or not norm_issue(iid) or row["status"] == "merged":  # no issue, a phase (P2), or settled
+        return
+    if args.no_issue_link is not None:
+        if not args.no_issue_link.strip():
+            die("--no-issue-link needs the reason this PR links no issue", 2)
+        print(f"issue link not checked for {iid}: {args.no_issue_link.strip()}")
+        return
+    escape = f"or pass --no-issue-link \"<why>\" for a PR that deliberately links no issue"
+    if args.no_sync:
+        die(f"cannot confirm the GitHub issue for {iid} under --no-sync: run finish without it, {escape}")
+    repo = con.execute("SELECT repo FROM projects WHERE name = ?", (row["project"],)).fetchone()["repo"]
+    try:
+        found = find_issue(repo, iid)
+    except GhError as err:
+        die(f"GitHub issue for {iid}: lookup failed ({err}): run finish again, {escape}")
+    if found and not re.search(LINKING.format(n=found["number"]), text or "", re.I):
+        die(f"{origin or 'the PR text'} has no \"Closes #{found['number']}\" for {iid}: add it so the merge "
+            f"closes the issue (\"Refs #{found['number']}\" when the PR does not finish it), {escape}; "
+            "nothing was recorded")
+
+
+def merge_blockers(con, r: dict) -> list[str]:
+    """Why the PR is not ready for Filipe to merge: a check that is red, cancelled or running, or a conflict."""
+    out = []
+    if r["ci"] == "fail":
+        last = con.execute("SELECT note FROM events WHERE change_id = ? AND kind = 'ci' AND verdict = 'fail' "
+                           "ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+        out.append("CI fail" + (f" ({last['note']})" if last and last["note"] else ""))
+    elif r["ci"] == "pending":
+        out.append("CI pending")
+    if r["mergeable"] == "CONFLICTING":
+        out.append("conflicts with base")
+    return out
+
+
 def cmd_finish(args) -> None:
     """Record what the work went through, from the PR text, then show the PR's CI and conflicts."""
     con = connect()
@@ -2255,6 +2296,7 @@ def cmd_finish(args) -> None:
             text, origin = gh(["api", f"repos/{repo}/pulls/{row['pr']}", "--jq", ".body"]), f"PR #{row['pr']} on GitHub"
         except GhError as err:
             warn(f"PR #{row['pr']}: {err}")
+    require_issue_link(con, row, args, text, origin)
     notes = md_section(text, NOTES_HEADING) if text else None
     updates, rating_changes, took_over = field_updates(con, row, args)
     if "summary" not in updates and not row["summary"] and text:
@@ -2283,16 +2325,6 @@ def cmd_finish(args) -> None:
                    "workflow.md's default (above Sm + Lo; this checkout states no \"Plan stops\" rule)")
             warn(f"rated {r['risk_expected']}/{r['size_expected']}, so the plan went to Filipe under {why}: "
                  f"add its \"- plan approved: …\" line under \"{NOTES_HEADING}\" and run finish again")
-    if text and not args.no_sync and r["issue"] and norm_issue(r["issue"]) and r["status"] != "merged":
-        repo = con.execute("SELECT repo FROM projects WHERE name = ?", (row["project"],)).fetchone()["repo"]
-        try:
-            found = find_issue(repo, r["issue"])
-        except GhError as err:
-            found = None
-            warn(f"GitHub issue for {r['issue']}: {err}")
-        if found and not re.search(CLOSING.format(n=found["number"]), text, re.I):
-            warn(f"{origin} has no \"Closes #{found['number']}\" for {r['issue']}: add it so the merge closes "
-                 "the issue (\"Refs #N\" when the PR does not finish it)")
     reasons = ", ".join(f"{k} {r['asks_' + k]}" for k in ASK_REASONS if r["asks_" + k])
     print(change_line(get_change(con, row["id"])))
     print(f"recorded: {plural(r['asks'], 'question')}" + (f" ({reasons})" if reasons else "")
@@ -2300,6 +2332,10 @@ def cmd_finish(args) -> None:
           f" ({r['review_blocks']} blocking), {plural(r['feedback_rounds'], 'feedback round')}")
     if r["pr"]:
         print("  " + pr_line(r))
+        blockers = merge_blockers(con, r) if r["status"] not in ("merged", "closed") else []
+        if blockers:
+            print(f"  not ready to merge: {'; '.join(blockers)}. Fix it or wait; do not ask Filipe to merge "
+                  "until every check is green (list each check's state in the handoff)")
     else:
         print(f"  no PR on GitHub for branch {r['branch'] or '(none)'} yet: open it, then run finish again")
 
@@ -2836,6 +2872,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--id", type=int, help="change id (default: the current change)")
     p.add_argument("--project")
     p.add_argument("--no-sync", action="store_true", help="do not read the PR from GitHub")
+    p.add_argument("--no-issue-link", metavar="WHY",
+                   help="the PR deliberately closes and refs no issue (a planning or docs PR): skips the check "
+                        "that otherwise fails finish")
 
     p = add("set", cmd_set, "correct fields of the current change")
     p.add_argument("--id", type=int, help="change id (default: the current change)")

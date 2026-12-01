@@ -64,6 +64,7 @@ The roadmap changes only at a phase's start and end ("Size and risk" in `workflo
 - The first issue of a phase: the plan rates every issue of the phase that has no rating, and the PR writes those expected halves into the roadmap.
 - The phase's last open issue: before the PR, record its seen rating with `change-ledger set --seen-risk <…> --seen-size <…>`, then run `change-ledger roadmap --write` and set the Status of the phase's issues; the plan says so.
 - Any other issue: the PR leaves the roadmap alone, unless Filipe changes the issue's scope in feedback; then update its row in the same commit.
+- A project whose "Agent workflow" block has `**Roadmap rows:** per issue`: every issue PR also sets its own row's Status, and nothing else in the roadmap; the phase-end PR sets Status only on rows that lack it.
 
 When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
 
@@ -115,14 +116,15 @@ Conventional commits, push of the branch and a PR. Write the PR text in the file
 - checks and tests run, with the relevant output;
 - each reviewer's final verdict, or which gates were skipped and why;
 - what stays open or was left out;
-- `Closes #<N>` for each GitHub issue the PR completes (the number `start` printed), and `Refs #<N>` for one it only advances. Filipe's merge closes them; no agent closes an issue.
+- `Closes #<N>` for each GitHub issue the PR completes (the number `start` printed), and `Refs #<N>` for one it only advances. Filipe's merge closes them; no agent closes an issue. Without one of them, `finish` fails and records nothing; a PR that deliberately links no issue passes `--no-issue-link "<why>"` and says why in the text.
 
 Once the title and body are written, run the `plain-voice` skill (engineering register) over them.
 
 Open the PR and finish the ledger in one command: `gh pr create --title "<title>" --body-file <PR text file> && change-ledger finish --seen-risk <Lo|Med|Hi> --seen-size <Sm|Md|Lg>`.
 - Add `--risk` and `--size` when the roadmap has no rating or the plan changed it (with `--rating-note`). Add `--merge-after <repo#N>` when another PR must merge first, and `--owner-actions "<what Filipe does at merge>"` when the merge needs a step from him (run `install.sh`, a migration, a setting).
 - A stacked PR: before you ask Filipe to merge it, confirm its base is `main` (`gh pr view <N> --json baseRefName`).
-- Read the PR line `finish` prints. Fix a failing check or a conflict with `main` before handing back, and name a check that is still pending in the handoff.
+- Read the PR line `finish` prints, and its `not ready to merge` line when there is one. Never ask Filipe to merge while a check is red, cancelled, timed out or still running, or the PR conflicts with `main`: fix it or wait, then run `finish` again. Right after the PR opens GitHub may not list the checks yet, so run `finish` again before the handoff, which lists each check with its state.
+- A check that cannot pass for a reason outside the PR: add `- blocked: <check> fails because <cause>; fixed by <ID> #<N>` under "Questions and decisions" (file that issue first when there is none) and hand back the PR as blocked, not as ready. Whether to merge anyway is Filipe's ("Merge handoff" in `workflow.md`).
 - When `finish` warns about a line it cannot read, or a missing plan line, fix the PR text. Then run `gh pr edit --body-file <PR text file> && change-ledger finish` in one command.
 
 Stop there. Do not merge, do not delete the branch (GitHub deletes it on merge), do not run CD. Fixes requested in review go in as new commits on the same branch. Add `- feedback: <what Filipe asked>` to the PR text, plus a lesson line when the round could have been avoided. Then push, update the PR and finish in one command: `git push && gh pr edit --body-file <PR text file> && change-ledger finish`.

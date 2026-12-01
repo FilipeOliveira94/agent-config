@@ -239,6 +239,15 @@ class Parsing(unittest.TestCase):
             with self.subTest(iid=iid):
                 self.assertEqual(cl.phase_label(iid), label)
 
+    def test_roadmap_updates_never_touch_status(self):
+        text = ("| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status |\n| --- | --- | --- | --- | --- |\n"
+                "| P1-03 | Signup | Med/- | Md/- | Delivered |\n| P1-04 | Reset | Lo/- | Sm/- | Not started |\n")
+        new, changed, _ = cl.roadmap_updates(text, {"P1-03": {"seen_risk": "Hi", "seen_size": "Md"},
+                                                    "P1-04": {"seen_risk": "Lo", "seen_size": "Sm"}})
+        self.assertEqual(len(changed), 4)
+        self.assertIn("| P1-03 | Signup | Med/Hi | Md/Md | Delivered |", new)  # a Status a PR set stays
+        self.assertIn("| P1-04 | Reset | Lo/Lo | Sm/Sm | Not started |", new)
+
     def test_roadmap_updates_fill_only_empty_halves(self):
         ledger = {"P1-04": {"exp_size": "Md", "seen_risk": "Med", "seen_size": "Md"},
                   "P1-03": {"seen_risk": "Hi"},  # already in the roadmap
@@ -415,7 +424,7 @@ class Flow(unittest.TestCase):
         with notes.open("a", encoding="utf-8") as f:
             f.write("- feedback: rename the endpoint\n")
         with mock.patch("sys.stderr", io.StringIO()):
-            self.run_cli("finish", "--no-sync")
+            self.run_cli("finish", "--no-sync", "--no-issue-link", "the test has no GitHub issue")
         r = self.row()
         self.assertEqual((r["asks"], r["plan_rounds"], r["review_rounds"], r["feedback_rounds"]), (1, 1, 2, 1))
         self.assertEqual(len(self.query("SELECT id FROM lessons")), 1)
@@ -668,24 +677,98 @@ class Flow(unittest.TestCase):
         self.assertIn("P1-03 is Delivered", out)
         self.assertIn("P8-01 is not in ROADMAP.md", out)
 
-    def test_start_prints_the_github_issue_and_finish_wants_closes(self):
+    def finish_fails(self, *argv) -> str:
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit) as caught:
+            self.run_cli("finish", *argv)
+        self.assertNotEqual(caught.exception.code, 0)
+        return err.getvalue()
+
+    def test_start_prints_the_github_issue_and_finish_needs_its_link(self):
         self.fake.issue(42, "P1-04: Password reset")
         out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset", "--risk", "Lo", "--size", "Sm")
         self.assertIn("GitHub issue: #42 (open); the PR body says \"Closes #42\"", out)
         notes = Path(re.search(r"PR text: (\S+)", out).group(1))
-        notes.write_text("## Summary\n\nReset.\n\n## Questions and decisions\n\n"
+        notes.write_text("## Summary\n\nReset. Closes #4.\n\n## Questions and decisions\n\n"
                          "- new issue: P1-09 #77: the reset link leaked the email\n", encoding="utf-8")
-        err = io.StringIO()
-        with mock.patch("sys.stderr", err):
-            self.run_cli("finish")
-        self.assertIn("no \"Closes #42\"", err.getvalue())
+        before = (self.row(), self.kinds())
+        err = self.finish_fails("--seen-risk", "Med", "--seen-size", "Sm")
+        self.assertIn("no \"Closes #42\" for P1-04", err)
+        self.assertIn("\"Refs #42\"", err)
+        self.assertIn("--no-issue-link", err)
+        self.assertEqual((self.row(), self.kinds()), before)  # nothing recorded: no summary, rating or events
+        for link in ("Closes #42", "Refs #42", "refs: #42", "Fixes #42", "resolves #42"):
+            with self.subTest(link=link):
+                notes.write_text(f"## Summary\n\nReset. {link}.\n\n## Questions and decisions\n\n"
+                                 "- new issue: P1-09 #77: the reset link leaked the email\n", encoding="utf-8")
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    self.run_cli("finish")
+                self.assertNotIn("#42", err.getvalue())
         self.assertNotIn("not a known line", err.getvalue())
         self.assertIn("new_issue", self.kinds())
+        self.assertEqual(self.row()["summary"], "Reset. Closes #42.")
+
+    def test_finish_fails_closed_when_the_issue_cannot_be_confirmed(self):
+        self.fake.issue(42, "P1-04: Password reset")
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset", "--no-sync")
+        notes = Path(re.search(r"PR text: (\S+)", out).group(1))
         notes.write_text("## Summary\n\nReset. Closes #42.\n\n## Questions and decisions\n\n", encoding="utf-8")
-        err = io.StringIO()
-        with mock.patch("sys.stderr", err):
+        self.assertIn("cannot confirm the GitHub issue for P1-04 under --no-sync", self.finish_fails("--no-sync"))
+        real = self.fake.github
+
+        def broken(args):
+            if args[:2] == ["issue", "list"]:
+                raise cl.GhError("gh: HTTP 502")
+            return real(args)
+        self.fake.github = broken
+        self.assertIn("lookup failed (gh: HTTP 502)", self.finish_fails())
+        self.assertIsNone(self.row()["summary"])
+        self.assertIn("needs the reason", self.finish_fails("--no-sync", "--no-issue-link", " "))
+        out = self.run_cli("finish", "--no-sync", "--no-issue-link", "planning PR, the issue stays open")
+        self.assertIn("issue link not checked for P1-04: planning PR, the issue stays open", out)
+        self.assertEqual(self.row()["summary"], "Reset. Closes #42.")
+
+    def test_finish_checks_no_link_without_a_github_issue_or_a_single_issue(self):
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset")  # GitHub has no P1-04 issue
+        Path(re.search(r"PR text: (\S+)", out).group(1)).write_text(
+            "## Summary\n\nReset.\n\n## Questions and decisions\n\n", encoding="utf-8")
+        with mock.patch("sys.stderr", io.StringIO()):
             self.run_cli("finish")
-        self.assertNotIn("Closes #42", err.getvalue())
+        self.assertEqual(self.row()["summary"], "Reset.")
+        self.fake.issue(50, "P2: Phase two")
+        out = self.run_cli("start", "--issue", "P2", "--title", "Phase 2", "--new")
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.run_cli("finish", "--no-sync", "--id", "2")  # a phase-wide change links nothing
+        with closing(cl.connect()) as con:
+            cl._CONNECTIONS.remove(con)
+            con.execute("UPDATE changes SET status = 'merged' WHERE id = 1")
+            con.commit()
+        self.fake.issue(42, "P1-04: Password reset")
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.run_cli("finish", "--no-sync", "--id", "1")  # merged: the issue is settled
+
+    def test_finish_says_not_ready_to_merge_until_checks_are_green(self):
+        out = self.run_cli("start", "--title", "Small fix", "--risk", "Lo", "--size", "Sm")
+        Path(re.search(r"PR text: (\S+)", out).group(1)).write_text(
+            "## Summary\n\nFix.\n\n## Questions and decisions\n\n", encoding="utf-8")
+        self.git("checkout", "-q", "-b", "fix/small")
+        cases = (([check("api", "CANCELLED"), check("web", "SUCCESS")], "MERGEABLE", "not ready to merge: CI fail (api)"),
+                 ([check("api", "TIMED_OUT")], "MERGEABLE", "not ready to merge: CI fail (api)"),
+                 ([check("api", None, status="IN_PROGRESS")], "MERGEABLE", "not ready to merge: CI pending"),
+                 ([check("api", "SUCCESS")], "CONFLICTING", "not ready to merge: conflicts with base"),
+                 ([check("api", "SUCCESS")], "MERGEABLE", None))
+        for checks, mergeable, expected in cases:
+            with self.subTest(expected=expected, checks=checks):
+                self.fake.prs = [node(8, "fix: small", "fix/small", created=-1, commits=(-1.1,), checks=checks,
+                                      mergeable=mergeable)]
+                with mock.patch("sys.stderr", io.StringIO()):
+                    out = self.run_cli("finish")
+                if expected:
+                    self.assertIn(expected, out)
+                    self.assertIn("do not ask Filipe to merge", out)
+                else:
+                    self.assertNotIn("not ready to merge", out)
 
     def test_start_without_a_github_issue_says_how_to_create_it(self):
         out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset")
