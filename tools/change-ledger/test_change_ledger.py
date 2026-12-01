@@ -86,7 +86,13 @@ class FakeGh:
         self.bodies = {}  # PR number -> its description on GitHub
         self.files = {"ROADMAP.md": ROADMAP, "AGENTS.md": AGENTS}
         self.on_main = set()  # merge commits that are ancestors of main
+        self.issues = []  # GitHub issues: {"number", "title", "state", "labels"}
+        self.labels = {"bug"}
+        self.visibility = "PUBLIC"
         self.calls = []
+
+    def issue(self, number, title, state="OPEN"):
+        self.issues.append({"number": number, "title": title, "state": state, "labels": []})
 
     def __call__(self, args, timeout=120, retries=1):
         self.calls.append(args)
@@ -111,6 +117,8 @@ class FakeGh:
                 raise cl.GhError(f"gh: Could not resolve to a PullRequest with the number of {unknown[-1]}.",
                                  json.dumps(body))
             return json.dumps(body)
+        if args[0] in ("issue", "label", "repo"):
+            return self.github(args)
         if args[:2] == ["api", "repos/acme/demo"]:
             return "main\n"
         if args[0] == "api" and "/compare/main..." in args[1]:
@@ -123,6 +131,32 @@ class FakeGh:
                 return self.files[path]
             raise cl.GhError("gh: Not Found (HTTP 404)")
         raise AssertionError(f"unexpected gh call {args}")
+
+    def github(self, args):
+        """gh issue/label/repo subcommands, always against acme/demo."""
+        assert (args[2] if args[:2] == ["repo", "view"] else args[args.index("-R") + 1]) == "acme/demo", args
+        opts = {}
+        for flag, value in zip(args, args[1:]):
+            if flag.startswith("--"):
+                opts.setdefault(flag, []).append(value)
+        if args[:2] == ["issue", "list"]:
+            return json.dumps([{"number": i["number"], "title": i["title"], "state": i["state"]} for i in self.issues])
+        if args[:2] == ["issue", "create"]:
+            number = max([i["number"] for i in self.issues] + [100]) + 1
+            self.issues.append({"number": number, "title": opts["--title"][0], "state": "OPEN",
+                                "labels": opts.get("--label", []), "body": opts["--body"][0]})
+            return f"https://github.com/acme/demo/issues/{number}\n"
+        if args[:2] == ["label", "list"]:
+            return json.dumps([{"name": n} for n in sorted(self.labels)])
+        if args[:2] == ["label", "create"]:
+            self.labels.add(args[2])
+            return ""
+        if args[:2] == ["repo", "view"]:
+            return self.visibility + "\n"
+        raise AssertionError(f"unexpected gh call {args}")
+
+    def writes(self):
+        return [c for c in self.calls if c[:2] in (["issue", "create"], ["label", "create"], ["issue", "close"])]
 
 
 class Parsing(unittest.TestCase):
@@ -176,6 +210,34 @@ class Parsing(unittest.TestCase):
         self.assertEqual(issues["7.2"], {"title": "Dependency updates", "status": "verified",
                                          "risk": ("Med", "Med"), "size": ("Sm", "Lg")})
         self.assertNotIn("ADR-001", issues)
+
+    def test_parse_roadmap_reads_linked_ids_and_the_issue_column(self):
+        plantao = ("| ID | Issue | Scope | Expected/Seen Risk | Expected/Seen Size | Depends on |\n"
+                   "| --- | --- | --- | --- | --- | --- |\n"
+                   "| [P0-01](https://github.com/acme/demo/issues/8) | CI on every PR | Runs `validate` \\| e2e | Med/Med | Md/Md | none |\n"
+                   "| P0-02 | Sync `AGENTS.md` | Fix the count | Lo/- | Sm/- | none |\n")
+        issues = cl.parse_roadmap(plantao)
+        self.assertEqual(sorted(issues), ["P0-01", "P0-02"])  # the linked ID and the plain one
+        self.assertEqual(issues["P0-01"]["title"], "CI on every PR")
+        self.assertEqual(issues["P0-01"]["risk"], ("Med", "Med"))
+        self.assertEqual(issues["P0-01"]["acceptance"], "Runs `validate` | e2e")  # Scope stands in, pipe unescaped
+        self.assertEqual(cl.parse_roadmap(ROADMAP)["P1-04"]["acceptance"], "Reset by email")
+        hub = "| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status |\n| --- | --- | --- | --- | --- |\n" \
+              "| I-14 | Case study ([#29](https://github.com/acme/demo/issues/29)) | Hi/- | Lg/- | Not started |\n"
+        self.assertEqual(cl.parse_roadmap(hub)["I-14"]["title"], "Case study")  # the issue link is not the title
+
+    def test_github_issue_ids_match_the_exact_title_prefix(self):
+        found = cl.github_issue_ids([{"number": 1, "title": "P1-1: short"}, {"number": 2, "title": "P1-10: ten"},
+                                     {"number": 3, "title": "Fix the build"}, {"number": 4, "title": "7.2: deps"},
+                                     {"number": 5, "title": "p1-10: again"}])
+        self.assertEqual({k: [i["number"] for i in v] for k, v in found.items()},
+                         {"P1-1": [1], "P1-10": [2, 5], "7.2": [4]})
+
+    def test_phase_label(self):
+        for iid, label in (("P1-03", "phase:P1"), ("F2-05", "phase:F2"), ("7.2", "phase:7"), ("I-14", None),
+                           ("P11-18", "phase:P11")):
+            with self.subTest(iid=iid):
+                self.assertEqual(cl.phase_label(iid), label)
 
     def test_roadmap_updates_fill_only_empty_halves(self):
         ledger = {"P1-04": {"exp_size": "Md", "seen_risk": "Med", "seen_size": "Md"},
@@ -541,6 +603,97 @@ class Flow(unittest.TestCase):
         self.assertIn("no PR on GitHub", out)
         self.assertIn("rated Med/Md, so the plan went to Filipe", err.getvalue())
         self.assertIn("no \"## Summary\" paragraph", err.getvalue())  # the template's Summary is still empty
+
+    ISSUES_ROADMAP = ("| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status | Acceptance |\n"
+                      "| --- | --- | --- | --- | --- | --- |\n"
+                      "| P1-03 | Account signup | Med/Hi | Md/Md | Delivered | Users sign up |\n"
+                      "| P1-04 | Password reset | Lo/- | Sm/- | Not started | Reset by email |\n"
+                      "| P1-05 | Two-factor login | Hi/- | Md/- | Not started | TOTP |\n"
+                      "| P1-06 | Old idea | -/- | -/- | Withdrawn | — |\n"
+                      "| P1-07 | Sessions | Med/- | Sm/- | In progress | Expire |\n")
+
+    def test_issues_report_lists_each_kind_of_drift(self):
+        (self.repo / "ROADMAP.md").write_text(self.ISSUES_ROADMAP)
+        self.fake.issue(10, "P1-03: Account signup")  # open, but the row is Delivered
+        self.fake.issue(11, "P1-05: Two-factor login")
+        self.fake.issue(12, "P1-05: Two-factor login (copy)")
+        self.fake.issue(13, "P9-01: Gone from the roadmap")
+        self.fake.issue(14, "P1-07: Sessions")
+        self.run_cli("start", "--issue", "P1-07", "--title", "Sessions", "--no-sync")
+        self.query("SELECT 1")  # the ledger exists
+        with closing(cl.connect()) as con:
+            cl._CONNECTIONS.remove(con)
+            con.execute("UPDATE changes SET status = 'merged', pr = 5 WHERE issue = 'P1-07'")
+            con.commit()
+        out = self.run_cli("issues")
+        self.assertIn("P1-04", out.split("Rows with no GitHub issue")[1].split("\n\n", 2)[1])
+        self.assertNotIn("P1-06", out)  # a withdrawn row needs no issue
+        self.assertRegex(out, r"P9-01 \| #13")
+        self.assertRegex(out, r"P1-03 \| #10 \| row is Delivered")
+        self.assertRegex(out, r"P1-07 \| #14 \| change #1 merged \(PR #5\)")
+        self.assertRegex(out, r"P1-05 \| #11, #12")
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_issues_create_is_a_dry_run_until_yes_and_then_idempotent(self):
+        (self.repo / "ROADMAP.md").write_text(self.ISSUES_ROADMAP)
+        self.fake.issue(14, "P1-07: Sessions")
+        self.fake.labels |= {"Risk:Lo"}  # GitHub label names ignore case
+        out = self.run_cli("issues", "--create")
+        self.assertIn("acme/demo (PUBLIC)", out)
+        self.assertIn("would create 2 issues", out)
+        self.assertIn("P1-04: Password reset", out)
+        self.assertNotIn("P1-03: Account", out)  # Delivered
+        self.assertEqual(self.fake.writes(), [])
+
+        out = self.run_cli("issues", "--create", "--yes")
+        self.assertIn("created 2 issues", out)
+        made = {i["title"]: i for i in self.fake.issues if i["number"] > 100}
+        self.assertEqual(sorted(made), ["P1-04: Password reset", "P1-05: Two-factor login"])
+        self.assertEqual(sorted(made["P1-04: Password reset"]["labels"]), ["phase:P1", "risk:Lo", "size:Sm"])
+        self.assertIn("Reset by email", made["P1-04: Password reset"]["body"])
+        self.assertIn("ROADMAP.md", made["P1-04: Password reset"]["body"])
+        created_labels = [c[2] for c in self.fake.calls if c[:2] == ["label", "create"]]
+        self.assertEqual(sorted(created_labels), ["phase:P1", "risk:Hi", "size:Md", "size:Sm"])  # risk:Lo existed
+        writes = len(self.fake.writes())
+        self.assertIn("nothing to create", self.run_cli("issues", "--create", "--yes"))
+        self.assertEqual(len(self.fake.writes()), writes)  # a second run writes nothing
+        for call in self.fake.calls:
+            if call[0] in ("issue", "label"):
+                self.assertEqual(call[call.index("-R") + 1], "acme/demo")
+
+    def test_issues_create_named_ids_only(self):
+        (self.repo / "ROADMAP.md").write_text(self.ISSUES_ROADMAP)
+        out = self.run_cli("issues", "--create", "P1-05", "P1-03", "P8-01", "--yes")
+        self.assertEqual([i["title"] for i in self.fake.issues], ["P1-05: Two-factor login"])
+        self.assertIn("P1-03 is Delivered", out)
+        self.assertIn("P8-01 is not in ROADMAP.md", out)
+
+    def test_start_prints_the_github_issue_and_finish_wants_closes(self):
+        self.fake.issue(42, "P1-04: Password reset")
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset", "--risk", "Lo", "--size", "Sm")
+        self.assertIn("GitHub issue: #42 (open); the PR body says \"Closes #42\"", out)
+        notes = Path(re.search(r"PR text: (\S+)", out).group(1))
+        notes.write_text("## Summary\n\nReset.\n\n## Questions and decisions\n\n"
+                         "- new issue: P1-09 #77: the reset link leaked the email\n", encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.run_cli("finish")
+        self.assertIn("no \"Closes #42\"", err.getvalue())
+        self.assertNotIn("not a known line", err.getvalue())
+        self.assertIn("new_issue", self.kinds())
+        notes.write_text("## Summary\n\nReset. Closes #42.\n\n## Questions and decisions\n\n", encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.run_cli("finish")
+        self.assertNotIn("Closes #42", err.getvalue())
+
+    def test_start_without_a_github_issue_says_how_to_create_it(self):
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Password reset")
+        self.assertIn("GitHub issue: none titled \"P1-04: …\"; create it: change-ledger issues --create P1-04 --yes", out)
+        calls = len(self.fake.calls)
+        out = self.run_cli("start", "--issue", "P2", "--title", "Phase 2", "--new")
+        self.assertNotIn("GitHub issue", out)  # a phase-wide change looks nothing up
+        self.assertEqual([c for c in self.fake.calls[calls:] if c[0] == "issue"], [])
 
     def finish_warning(self, risk, size, agents=None) -> str:
         if agents is not None:

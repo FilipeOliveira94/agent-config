@@ -103,6 +103,7 @@ NOTE_ASK = re.compile(r"^(decision|context|access|correction|blocked)\s*:\s*(.+)
 NOTE_PLAN = re.compile(r"^plan\s*:?\s*(approved|rejected)\b[\s:,.-]*(.*)$", re.I)
 NOTE_FEEDBACK = re.compile(r"^feedback\s*:\s*(.+)$", re.I)
 NOTE_LESSON = re.compile(r"^lesson(?:\s+for\s+([^:]+?))?\s*:\s*(.+)$", re.I)
+NOTE_NEW_ISSUE = re.compile(r"^new\s+issue\s*:\s*(.+)$", re.I)  # a row and GitHub issue added mid-work
 # reviewers are subagents with hyphenated names (code-reviewer, privacy-auditor), so "checks: PASS" is not one
 # The verdict words the reviewer agent files define. BLOCK and CHANGES NEEDED count as blocking (v_changes).
 REVIEW_VERDICTS = ("PASS", "BLOCK", "APPROVED", "CHANGES NEEDED", "NEEDS FILIPE", "NEEDS INPUT")
@@ -285,7 +286,7 @@ CREATE TABLE IF NOT EXISTS events (
   change_id INTEGER NOT NULL REFERENCES changes(id) ON DELETE CASCADE,
   ts        TEXT NOT NULL,
   kind      TEXT NOT NULL,   -- start, rated, plan, approved, rejected, ask, answer, checks, review,
-                             -- feedback, note; from sync: pr_opened, ready, ci, conflict, merged, closed
+                             -- feedback, new_issue, note; from sync: pr_opened, ready, ci, conflict, merged, closed
   reason    TEXT,            -- ask: decision | context | access | correction | blocked
   actor     TEXT,            -- dev, filipe, a reviewer's name, github
   verdict   TEXT,            -- review or checks verdict, CI state
@@ -960,10 +961,13 @@ def fetch_roadmap(repo: str) -> tuple[str, str] | None:
 RISK_CELL = re.compile(r"^(Lo|Med|Hi|-)\s*/\s*(Lo|Med|Hi|-)$")
 SIZE_CELL = re.compile(r"^(Sm|Md|Lg|-)\s*/\s*(Sm|Md|Lg|-)$")
 HEADING = re.compile(r"^#{2,6}\s+(.+)$")
+MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+ISSUE_LINK_SUFFIX = re.compile(r"\s*\(#\d+\)\s*$")  # "Case study ([#29](…))" once the link is stripped
 
 
 def strip_md(text: str) -> str:
-    return (text or "").replace("`", "").replace("**", "").strip()
+    """The cell's text without code spans, bold or link targets: "[P0-01](…/issues/8)" reads "P0-01"."""
+    return MD_LINK.sub(r"\1", text or "").replace("`", "").replace("**", "").strip()
 
 
 def split_rating(cell: str | None, pattern) -> tuple[str | None, str | None]:
@@ -986,9 +990,11 @@ def table_cells(line: str) -> list[str] | None:
 def roadmap_cells(text: str):
     """Yield (issue ID, field, line number, cell index, value) for each roadmap cell an issue owns.
 
-    Field is title, status, risk or size. Reads both layouts in use: issue tables with "Expected/Seen
-    Risk" and "Expected/Seen Size" columns, and one key/value table per issue under a heading that
-    starts with the ID (its title comes from the heading, with line number None).
+    Field is title, status, risk, size or acceptance. Reads both layouts in use: issue tables with
+    "Expected/Seen Risk" and "Expected/Seen Size" columns, and one key/value table per issue under a
+    heading that starts with the ID (its title comes from the heading, with line number None). In a table
+    whose ID column is "ID", an "Issue" column holds the title and a "Scope" column stands in for
+    "Acceptance" (plantao). An ID may be a link to its GitHub issue.
     """
     lines = text.splitlines()
     heading: tuple[str, str] | None = None
@@ -1005,8 +1011,10 @@ def roadmap_cells(text: str):
         if cells and "Expected/Seen Risk" in cells and "Expected/Seen Size" in cells:
             col = {strip_md(c): n for n, c in enumerate(cells)}
             id_col = col.get("ID", col.get("Issue", 0))
-            fields = [(f, col.get(name)) for f, name in (("title", "Title"), ("status", "Status"),
-                                                         ("risk", "Expected/Seen Risk"), ("size", "Expected/Seen Size"))]
+            title_col = col.get("Title", col.get("Issue") if "ID" in col else None)
+            fields = [("title", title_col), ("status", col.get("Status")),
+                      ("risk", col.get("Expected/Seen Risk")), ("size", col.get("Expected/Seen Size")),
+                      ("acceptance", col.get("Acceptance", col.get("Scope")))]
             i += 1
             while i < len(lines):
                 row = table_cells(lines[i])
@@ -1023,7 +1031,8 @@ def roadmap_cells(text: str):
                         yield iid, field, i - 1, n, row[n]
             continue
         if cells and heading and len(cells) >= 2:
-            field = {"Expected/Seen Risk": "risk", "Expected/Seen Size": "size", "Status": "status"}.get(strip_md(cells[0]))
+            field = {"Expected/Seen Risk": "risk", "Expected/Seen Size": "size", "Status": "status",
+                     "Acceptance": "acceptance"}.get(strip_md(cells[0]))
             if field:
                 yield heading[0], "title", None, None, heading[1]
                 yield heading[0], field, i, 1, cells[1]
@@ -1031,7 +1040,7 @@ def roadmap_cells(text: str):
 
 
 def parse_roadmap(text: str) -> dict[str, dict]:
-    """Issue ID -> {title, risk: (exp, seen), size: (exp, seen), status}."""
+    """Issue ID -> {title, risk: (exp, seen), size: (exp, seen), status, acceptance}."""
     issues: dict[str, dict] = {}
     for iid, field, line, _, value in roadmap_cells(text):
         rec = issues.setdefault(iid, {})
@@ -1041,6 +1050,10 @@ def parse_roadmap(text: str) -> dict[str, dict]:
             rec["size"] = split_rating(value, SIZE_CELL)
         elif field == "title" and line is None:  # from the heading: only names an issue it opens
             rec.setdefault("title", strip_md(value))
+        elif field == "title":
+            rec["title"] = ISSUE_LINK_SUFFIX.sub("", strip_md(value))
+        elif field == "acceptance":
+            rec["acceptance"] = value.strip().replace("\\|", "|")  # markdown kept: `@scope/pkg` stays code, not a mention
         else:
             rec[field] = strip_md(value)
     return issues
@@ -1062,6 +1075,170 @@ def import_roadmap(con, project: str, path: str, text: str) -> int:
             (project, iid, rec.get("title"), exp_risk, seen_risk, exp_size, seen_size, rec.get("status"), ts))
     con.execute("DELETE FROM issues WHERE project = ? AND synced_at <> ?", (project, ts))
     return len(issues)
+
+
+# ---------------------------------------------------------------- GitHub issues
+
+# Each roadmap issue not done has one GitHub issue titled "<ID>: <title>" (workflow.md, "GitHub issues").
+# The title prefix is the whole mapping: the roadmap needs no column for it.
+DONE_STATUSES = {"delivered", "verified", "withdrawn", "done", "merged", "closed", "cancelled", "canceled"}
+GH_TITLE_ID = re.compile(r"^\s*(" + ISSUE_RE + r")\s*:")
+PHASE_PREFIX = re.compile(r"^([A-Za-z]*\d+)[-.]")
+CLOSING = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#{n}\b"
+LABEL_COLORS = {"phase": "1d76db", "risk": "d93f0b", "size": "0e8a16"}
+
+
+def row_done(rec: dict) -> bool:
+    status = (rec.get("status") or "").strip().split(" ")[0].strip(".,;:").lower()
+    return status in DONE_STATUSES
+
+
+def github_issue_ids(issues: list[dict]) -> dict[str, list[dict]]:
+    """Roadmap issue ID -> the GitHub issues whose title starts with "<ID>:" (exact ID, any case)."""
+    found: dict[str, list[dict]] = {}
+    for item in issues:
+        m = GH_TITLE_ID.match(item.get("title") or "")
+        iid = norm_issue(m.group(1)) if m else None
+        if iid:
+            found.setdefault(iid, []).append(item)
+    return found
+
+
+def phase_label(iid: str) -> str | None:
+    """phase:P1 for P1-03, phase:7 for 7.2; none for an ID without a numbered prefix (I-14)."""
+    m = PHASE_PREFIX.match(iid)
+    return f"phase:{m.group(1).upper()}" if m else None
+
+
+def issue_labels(iid: str, rec: dict) -> list[str]:
+    labels = [phase_label(iid)]
+    labels.append(f"risk:{rec['risk'][0]}" if (rec.get("risk") or (None,))[0] else None)
+    labels.append(f"size:{rec['size'][0]}" if (rec.get("size") or (None,))[0] else None)
+    return [label for label in labels if label]
+
+
+def fetch_issues(repo: str) -> list[dict]:
+    return json.loads(gh(["issue", "list", "-R", repo, "--state", "all", "--limit", "5000",
+                          "--json", "number,title,state"]) or "[]")
+
+
+def find_issue(repo: str, iid: str) -> dict | None:
+    """The GitHub issue for one roadmap ID (the oldest, if there are several), or None."""
+    out = gh(["issue", "list", "-R", repo, "--state", "all", "--limit", "100", "--search", f"{iid} in:title",
+              "--json", "number,title,state"])
+    matches = github_issue_ids(json.loads(out or "[]")).get(iid) or []
+    return min(matches, key=lambda i: i["number"]) if matches else None
+
+
+def issue_body(iid: str, rec: dict, roadmap_path: str) -> str:
+    parts = []
+    if rec.get("acceptance") and rec["acceptance"] not in ("—", "-"):
+        parts.append(f"**Acceptance:** {rec['acceptance']}")
+    parts.append(f"Tracked in `{roadmap_path}` as {iid}; the roadmap is the source of truth for scope, "
+                 "rating and status. The PR that completes it says `Closes #<this issue>`.")
+    return "\n\n".join(parts)
+
+
+def checkout_roadmap(info) -> tuple[Path, str]:
+    if not info:
+        die("run inside the project's checkout: the roadmap is read from its working tree", 2)
+    top = Path(info[2])
+    path = next((top / p for p in ROADMAP_PATHS if (top / p).exists()), None)
+    if path is None:
+        die(f"no roadmap in {top} ({' or '.join(ROADMAP_PATHS)})", 2)
+    return path, str(path.relative_to(top))
+
+
+def issues_drift(con, project: str, roadmap: dict[str, dict], by_id: dict[str, list[dict]]) -> dict[str, list[list]]:
+    merged = {}
+    for r in con.execute("SELECT id, issue, pr FROM changes WHERE project = ? AND status = 'merged' "
+                         "AND issue IS NOT NULL ORDER BY id", (project,)):
+        merged.setdefault(r["issue"], r)
+    missing = [[iid, rec.get("title") or "", rec.get("status") or "-"]
+               for iid, rec in roadmap.items() if iid not in by_id and not row_done(rec)]
+    orphans = [[iid, ", ".join(f"#{i['number']}" for i in items), items[0]["state"].lower()]
+               for iid, items in by_id.items() if iid not in roadmap]
+    stale = []
+    for iid, items in by_id.items():
+        for item in items:
+            if item["state"] != "OPEN" or iid not in roadmap:
+                continue
+            if row_done(roadmap[iid]):
+                stale.append([iid, f"#{item['number']}", f"row is {roadmap[iid]['status']}"])
+            elif iid in merged:
+                m = merged[iid]
+                stale.append([iid, f"#{item['number']}", f"change #{m['id']} merged"
+                              + (f" (PR #{m['pr']})" if m["pr"] else "")])
+    dups = [[iid, ", ".join(f"#{i['number']}" for i in items)] for iid, items in by_id.items() if len(items) > 1]
+    return {"missing": missing, "orphans": orphans, "stale": stale, "dups": dups}
+
+
+def cmd_issues(args) -> None:
+    """Roadmap rows against the repo's GitHub issues: a read-only drift report, or --create."""
+    con = connect()
+    project, info = here(con, args.project)
+    path, rel = checkout_roadmap(info)
+    repo = info[1]
+    roadmap = parse_roadmap(path.read_text(encoding="utf-8"))
+    by_id = github_issue_ids(fetch_issues(repo))
+    if not args.create:
+        if args.ids or args.yes:
+            die("IDs and --yes go with --create", 2)
+        drift = issues_drift(con, project["name"], roadmap, by_id)
+        sections = (("missing", "Rows with no GitHub issue (create them with --create)", ["Issue", "Title", "Status"]),
+                    ("stale", "GitHub issues still open after the work was done", ["Issue", "GitHub", "Why"]),
+                    ("orphans", "GitHub issues with no roadmap row", ["Issue", "GitHub", "State"]),
+                    ("dups", "Roadmap IDs with more than one GitHub issue", ["Issue", "GitHub"]))
+        for key, heading, headers in sections:
+            if drift[key]:
+                print(f"{heading}:\n\n{md_table(headers, drift[key])}\n")
+        print(f"{rel}: {plural(len(roadmap), 'row')}, {plural(sum(map(len, by_id.values())), 'GitHub issue')} "
+              f"with an ID in {repo}; drift: " + ", ".join(f"{len(drift[k])} {k}" for k, *_ in sections))
+        return
+    wanted = [norm_issue(i) or i for i in args.ids] if args.ids else None
+    todo = []
+    for iid in wanted or roadmap:
+        rec = roadmap.get(iid)
+        if rec is None:
+            print(f"skipped: {iid} is not in {rel}")
+        elif iid in by_id:
+            if wanted:
+                print(f"skipped: {iid} already has #{by_id[iid][0]['number']}")
+        elif row_done(rec):
+            if wanted:
+                print(f"skipped: {iid} is {rec['status']}")
+        elif not rec.get("title"):
+            print(f"skipped: {iid} has no title in {rel}")
+        else:
+            todo.append((iid, rec))
+    if not todo:
+        print(f"nothing to create in {repo}")
+        return
+    visibility = gh(["repo", "view", repo, "--json", "visibility", "-q", ".visibility"]).strip() or "unknown"
+    rows = [[f"{iid}: {rec['title']}", ", ".join(issue_labels(iid, rec))] for iid, rec in todo]
+    if not args.yes:
+        print(f"{repo} ({visibility}): would create {plural(len(todo), 'issue')} from {rel}:\n")
+        print(md_table(["Title", "Labels"], rows))
+        print("\nrun again with --yes to create them")
+        return
+    have = {item["name"].lower() for item in json.loads(gh(["label", "list", "-R", repo, "--limit", "1000",
+                                                            "--json", "name"]) or "[]")}  # GitHub ignores case
+    print(f"{repo} ({visibility}):")
+    made = 0
+    for iid, rec in todo:
+        labels = issue_labels(iid, rec)
+        for label in labels:
+            if label.lower() not in have:
+                gh(["label", "create", label, "-R", repo, "--color", LABEL_COLORS[label.split(":")[0]]], retries=0)
+                have.add(label.lower())
+        argv = ["issue", "create", "-R", repo, "--title", f"{iid}: {rec['title']}",
+                "--body", issue_body(iid, rec, rel)]
+        for label in labels:
+            argv += ["--label", label]
+        url = gh(argv, retries=0).strip()  # a retry after a lost response would make a duplicate
+        made += 1
+        print(f"  {iid}: {url}")
+    print(f"created {plural(made, 'issue')}")
 
 
 # ---------------------------------------------------------------- sync
@@ -1762,6 +1939,7 @@ def parse_notes(lines: list[str]) -> tuple[list[dict], list[tuple[str | None, st
       (ACCEPT, ACCEPT WITH NOTES, APPROVED WITH NOTES, REJECT, REJECTED and FAIL are read too, see REVIEW_DRIFT)
     - feedback: <what Filipe asked for after the PR opened>
     - lesson for <target>: <what would have prevented it>
+    - new issue: <ID> #<GitHub issue>: <why it was found>
     """
     events: list[dict] = []
     lessons: list[tuple[str | None, str]] = []
@@ -1772,7 +1950,7 @@ def parse_notes(lines: list[str]) -> tuple[list[dict], list[tuple[str | None, st
         m = NOTE_ITEM.match(raw)
         if not m:  # prose is fine; an entry written without "- " in front would be lost, so say so
             text = raw.strip()
-            if text and any(p.match(text) for p in (NOTE_ASK, NOTE_PLAN, NOTE_FEEDBACK, NOTE_LESSON, NOTE_REVIEW)):
+            if text and any(p.match(text) for p in (NOTE_ASK, NOTE_PLAN, NOTE_FEEDBACK, NOTE_LESSON, NOTE_NEW_ISSUE, NOTE_REVIEW)):
                 unknown.append(f"{text} (not a list item)")
             continue
         if re.fullmatch(r"(none|nothing|n/a)\.?", m.group(1), re.I):
@@ -1786,6 +1964,8 @@ def parse_notes(lines: list[str]) -> tuple[list[dict], list[tuple[str | None, st
             events.append({"kind": p.group(1).lower(), "actor": "filipe", "note": p.group(2).strip() or None})
         elif f := NOTE_FEEDBACK.match(item):
             events.append({"kind": "feedback", "actor": "filipe", "note": f.group(1).strip()})
+        elif new := NOTE_NEW_ISSUE.match(item):
+            events.append({"kind": "new_issue", "actor": "dev", "note": new.group(1).strip()})
         elif lesson := NOTE_LESSON.match(item):
             lessons.append(((lesson.group(1) or "").strip() or None, lesson.group(2).strip()))
         elif r := NOTE_REVIEW.match(item):
@@ -1929,7 +2109,21 @@ def cmd_start(args) -> None:
             notes.write_text(f"## {NOTES_HEADING}\n\n", encoding="utf-8")
         print(f"PR text: {notes} (one line under \"{NOTES_HEADING}\" for each question, plan answer, "
               "review verdict and feedback round, written when it happens)")
+    if issue and norm_issue(issue) and not args.no_sync:  # one roadmap issue, not a phase (P2)
+        print(github_issue_line(project["repo"], issue))
     print(brief_text(con, project["name"]))
+
+
+def github_issue_line(repo: str, iid: str) -> str:
+    try:
+        found = find_issue(repo, iid)
+    except GhError as err:
+        return f"GitHub issue: lookup failed ({err})"
+    if found is None:
+        return (f"GitHub issue: none titled \"{iid}: …\"; create it: "
+                f"change-ledger issues --create {iid} --yes")
+    return (f"GitHub issue: #{found['number']} ({found['state'].lower()}); "
+            f"the PR body says \"Closes #{found['number']}\"")
 
 
 def field_updates(con, row, args) -> tuple[dict, list[str], str | None]:
@@ -2089,6 +2283,16 @@ def cmd_finish(args) -> None:
                    "workflow.md's default (above Sm + Lo; this checkout states no \"Plan stops\" rule)")
             warn(f"rated {r['risk_expected']}/{r['size_expected']}, so the plan went to Filipe under {why}: "
                  f"add its \"- plan approved: …\" line under \"{NOTES_HEADING}\" and run finish again")
+    if text and not args.no_sync and r["issue"] and norm_issue(r["issue"]) and r["status"] != "merged":
+        repo = con.execute("SELECT repo FROM projects WHERE name = ?", (row["project"],)).fetchone()["repo"]
+        try:
+            found = find_issue(repo, r["issue"])
+        except GhError as err:
+            found = None
+            warn(f"GitHub issue for {r['issue']}: {err}")
+        if found and not re.search(CLOSING.format(n=found["number"]), text, re.I):
+            warn(f"{origin} has no \"Closes #{found['number']}\" for {r['issue']}: add it so the merge closes "
+                 "the issue (\"Refs #N\" when the PR does not finish it)")
     reasons = ", ".join(f"{k} {r['asks_' + k]}" for k in ASK_REASONS if r["asks_" + k])
     print(change_line(get_change(con, row["id"])))
     print(f"recorded: {plural(r['asks'], 'question')}" + (f" ({reasons})" if reasons else "")
@@ -2261,12 +2465,7 @@ def cmd_brief(args) -> None:
 def cmd_roadmap(args) -> None:
     con = connect()
     project, info = here(con, args.project)
-    if not info:
-        die("run inside the project's checkout: the roadmap is read from its working tree", 2)
-    top = Path(info[2])
-    path = next((top / p for p in ROADMAP_PATHS if (top / p).exists()), None)
-    if path is None:
-        die(f"no roadmap in {top} ({' or '.join(ROADMAP_PATHS)})", 2)
+    path, rel = checkout_roadmap(info)
     ledger = {issue: rec for (proj, issue), rec in ledger_ratings(con, project["name"]).items()}
     text, changed, differ = roadmap_updates(path.read_text(), ledger)
     if differ:
@@ -2274,13 +2473,13 @@ def cmd_roadmap(args) -> None:
         print(md_table(["Issue", "Rating", "Roadmap", "Ledger"],
                        [[iid, f.capitalize(), old, new] for iid, f, old, new in differ]) + "\n")
     if not changed:
-        print(f"{path.relative_to(top)} has no empty rating half the ledger can fill")
+        print(f"{rel} has no empty rating half the ledger can fill")
         return
     print(md_table(["Issue", "Rating", "Roadmap", "Filled"],
                    [[iid, f.capitalize(), old, new] for iid, f, old, new in changed]))
     if args.write:
         path.write_text(text)
-        print(f"\nwrote {len(changed)} cells to {path.relative_to(top)}")
+        print(f"\nwrote {len(changed)} cells to {rel}")
     else:
         print("\nrun again with --write to update the file")
 
@@ -2694,6 +2893,13 @@ def build_parser() -> argparse.ArgumentParser:
             "(phase start and end): fills empty rating halves from the ledger; --write saves them")
     p.add_argument("--project")
     p.add_argument("--write", action="store_true", help="update the roadmap file in the working tree")
+
+    p = add("issues", cmd_issues, "the checkout's roadmap against the repo's GitHub issues (titled \"<ID>: <title>\"): "
+            "a read-only drift report; --create makes the missing ones (a dry run until --yes)")
+    p.add_argument("ids", nargs="*", metavar="ID", help="with --create: only these roadmap IDs")
+    p.add_argument("--create", action="store_true", help="list the issues to create for rows not done and without one")
+    p.add_argument("--yes", action="store_true", help="with --create: create them (labels phase, risk, size)")
+    p.add_argument("--project")
 
     p = add("list", cmd_list, "table of recent changes")
     p.add_argument("--project")
