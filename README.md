@@ -10,6 +10,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `claude/workflow.md` | Dev workflow: language, roles, Size and Risk rating, review gates, model policy and escalation | Imported by `~/.claude/CLAUDE.md`, so every Claude Code session loads it |
 | `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet 5.5) | Linked into `~/.claude/agents/` |
 | `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Copied by hand into a new project |
+| `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
 | `claude/settings.fragment.json` | Default model and effort (Opus 5.5 at medium), Opus as the fallback model, Fable at high effort when chosen | Merged into `~/.claude/settings.json` |
 | `tools/change-ledger/` | `change-ledger`, the local database of changes per project: command, HTML report template, tests | Linked as `~/.local/bin/change-ledger` |
 

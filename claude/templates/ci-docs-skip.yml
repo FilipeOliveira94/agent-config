@@ -1,0 +1,83 @@
+# Docs-only skip for a project's PR workflow ("CI" in ~/.agents/claude/workflow.md).
+#
+# Copy the `changes` job into the project's PR workflow and add `needs: changes`
+# and the `if:` below to each heavy job (tests, build, lint). On a PR that only
+# touches the docs list, the heavy jobs report "skipped", which counts as green.
+# Every other event runs everything: push to main here, and merge_group,
+# workflow_dispatch or schedule if the project adds them.
+#
+# Rules:
+# - Skip at job level only. Never `paths-ignore` on the workflow: a filtered
+#   workflow reports no check, and a required check then stays pending.
+# - `changes` runs on every event and is a required check. Do not gate it with
+#   an `if:` (its dependents would skip on push too) and do not give it
+#   `continue-on-error` (a failed `changes` must stay red).
+# - Pin actions/checkout by full commit SHA if the project pins actions.
+# - A skipped matrix job reports one check without the matrix suffix, so a
+#   required check on a matrix leg stays pending. Make an aggregate job the
+#   required check instead. It needs `if: always()` and must fail on a failed
+#   or cancelled leg, or a failed matrix would skip it and read as green:
+#     tests-ok:
+#       needs: [changes, test]   # list every matrix job
+#       if: always()
+#       runs-on: ubuntu-24.04
+#       steps:
+#         - run: '! echo "$R" | grep -qE "failure|cancelled"'
+#           env: { R: "${{ join(needs.*.result, ' ') }}" }
+# - Narrow or extend the docs list only as the project's "Agent workflow" block
+#   says (`CI docs list:`), for example when its .md files are built content.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      # The default pull_request checkout is the merge commit, so HEAD^1 is the
+      # base. Do not check out the PR head (`ref: head.sha`) here: HEAD^1 would
+      # then be the previous PR commit, not the base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        # File names are only matched by `case`, never run. `*` in a `case`
+        # pattern also matches `/`, so `*.md` covers nested files. Any error or
+        # an empty list means "run everything"; git quotes odd names in
+        # double quotes, which matches no pattern and also runs everything.
+        # --no-renames: a rename lists both paths, so moving code into docs/
+        # still runs everything.
+        run: |
+          docs_only=false
+          if files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ]; then
+            docs_only=true
+            while IFS= read -r f; do
+              case "$f" in
+                *.md | docs/* | .claude/* | AGENTS.md | CLAUDE.md | LICENSE) ;;
+                *) docs_only=false; break ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
+
+  # One heavy job as the example; repeat the `needs:` and `if:` on each.
+  test:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: echo "the project's tests"

@@ -201,6 +201,15 @@ class Parsing(unittest.TestCase):
         self.assertEqual(cl.ci_state([check("lint", "FAILURE"), {"context": "deploy", "state": "PENDING"}]), ("fail", "lint"))
         self.assertEqual(cl.ci_state([{"context": "deploy", "state": "ERROR"}]), ("fail", "deploy"))
 
+    def test_ci_state_docs_only_skip_passes(self):
+        # A docs-only PR: `changes` passes and the heavy jobs report SKIPPED or NEUTRAL.
+        self.assertEqual(cl.ci_state([check("changes", "SUCCESS"), check("test", "SKIPPED"),
+                                      check("build", "NEUTRAL")]), ("pass", None))
+        self.assertEqual(cl.ci_state([check("lint", "NEUTRAL")]), ("pass", None))
+        self.assertEqual(cl.ci_state([check("test", "SKIPPED"), check("build", "SKIPPED")]), ("pass", None))
+        # A failed `changes` stays red even though the jobs it gates were skipped.
+        self.assertEqual(cl.ci_state([check("changes", "FAILURE"), check("test", "SKIPPED")]), ("fail", "changes"))
+
     def test_parse_roadmap_both_layouts(self):
         issues = cl.parse_roadmap(ROADMAP)
         self.assertEqual(issues["P1-03"]["risk"], ("Med", "Hi"))
