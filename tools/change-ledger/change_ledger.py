@@ -15,7 +15,9 @@ transcripts (~/.claude/projects): counts only, never message text.
 The data is one SQLite file outside every repository:
 ~/.local/share/change-ledger/ledger.db, or $CHANGE_LEDGER_DB. Towards GitHub the
 tool only reads (`gh pr list`, `gh api` GET); it never posts, comments or
-uploads. Python 3.10+, standard library only.
+uploads, except where a command says it writes to the checkout's own repo behind a dry run (`issues --create`,
+`issues --new/--new-epic/--move`, `migrate`). `export --format db` and `import` use a local path only.
+Python 3.10+, standard library only.
 """
 from __future__ import annotations
 
@@ -646,8 +648,9 @@ CONVENTIONAL = re.compile(r"^\s*(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]*)\))?!?:\
 KINDS = {"feat", "fix", "docs", "chore", "refactor", "test", "ci", "build", "perf", "style", "revert",
          "content", "deps"}
 BRANCH_KINDS = {"brand": "content", "dependabot": "deps"}
-ISSUE_RE = r"(?:[A-Za-z]{1,3}\d{0,2}-\d{1,3}|\d{1,2}\.\d{1,2})"
-NOT_ISSUES = {"ADR", "DP", "D", "RFC", "CVE", "GH", "PR"}
+ISSUE_RE = r"(?:[A-Za-z]{1,4}\d{0,2}-\d{1,5}|\d{1,2}\.\d{1,2})"  # PLT-57 (epics) or legacy P1-03, 7.2
+NOT_ISSUES = {"ADR", "DP", "D", "RFC", "CVE", "GH", "PR", "UTF", "SHA", "HTTP", "ISO", "NODE", "GPT", "WEB", "TLS",
+              "SSL", "IPV", "CSS", "HTML", "ES", "PY", "PG", "WIP"}
 
 
 def norm_issue(token: str | None) -> str | None:
@@ -1014,7 +1017,8 @@ def roadmap_cells(text: str):
             title_col = col.get("Title", col.get("Issue") if "ID" in col else None)
             fields = [("title", title_col), ("status", col.get("Status")),
                       ("risk", col.get("Expected/Seen Risk")), ("size", col.get("Expected/Seen Size")),
-                      ("acceptance", col.get("Acceptance", col.get("Scope")))]
+                      ("acceptance", col.get("Acceptance", col.get("Scope"))), ("milestone", col.get("Milestone")),
+                      ("scope", col.get("Scope") if "Acceptance" in col else None)]
             i += 1
             while i < len(lines):
                 row = table_cells(lines[i])
@@ -1032,7 +1036,7 @@ def roadmap_cells(text: str):
             continue
         if cells and heading and len(cells) >= 2:
             field = {"Expected/Seen Risk": "risk", "Expected/Seen Size": "size", "Status": "status",
-                     "Acceptance": "acceptance"}.get(strip_md(cells[0]))
+                     "Acceptance": "acceptance", "Scope": "scope"}.get(strip_md(cells[0]))
             if field:
                 yield heading[0], "title", None, None, heading[1]
                 yield heading[0], field, i, 1, cells[1]
@@ -1052,8 +1056,8 @@ def parse_roadmap(text: str) -> dict[str, dict]:
             rec.setdefault("title", strip_md(value))
         elif field == "title":
             rec["title"] = ISSUE_LINK_SUFFIX.sub("", strip_md(value))
-        elif field == "acceptance":
-            rec["acceptance"] = value.strip().replace("\\|", "|")  # markdown kept: `@scope/pkg` stays code, not a mention
+        elif field in ("acceptance", "scope"):
+            rec[field] = value.strip().replace("\\|", "|")  # markdown kept: `@scope/pkg` stays code, not a mention
         else:
             rec[field] = strip_md(value)
     return issues
@@ -1178,6 +1182,22 @@ def cmd_issues(args) -> None:
     """Roadmap rows against the repo's GitHub issues: a read-only drift report, or --create."""
     con = connect()
     project, info = here(con, args.project)
+    if not info:
+        die("run inside the project's checkout", 2)
+    block = read_block(info[2])
+    if block["framework"] == "none":
+        print(f"{project['name']}: Framework none" + (" (no Framework line)" if not block.get("framework_raw") else
+                                                      f" (unknown value {block['framework_raw']!r}; fix the line)"
+                                                      if block.get("framework_invalid") else "")
+              + ": no roadmap or GitHub-issue rules to check")
+        return
+    if block["framework"] == "epics":
+        if args.create or args.ids:
+            die("under epics, issues are created with --new (IDs come from the issue number)", 2)
+        cmd_issues_epics(args, project, info, block)
+        return
+    if args.new or args.new_epic or args.move:
+        die("--new, --new-epic and --move are for projects with **Framework:** epics", 2)
     path, rel = checkout_roadmap(info)
     repo = info[1]
     roadmap = parse_roadmap(path.read_text(encoding="utf-8"))
@@ -1240,6 +1260,1376 @@ def cmd_issues(args) -> None:
         made += 1
         print(f"  {iid}: {url}")
     print(f"created {plural(made, 'issue')}")
+
+
+# ---------------------------------------------------------------- project framework (claude/frameworks/)
+
+# The "Agent workflow" block names the project's framework: epics, phases or none. A block without the line
+# is none: no roadmap or GitHub-issue rules. The epics lines (ID prefix, Hi areas, Release notes, Extra labels)
+# are in claude/frameworks/epics.md.
+FRAMEWORKS = ("epics", "phases", "none")
+SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+DEFAULT_RELEASE_NOTES = ("CHANGELOG.md", "English")
+
+
+def block_line(text: str, name: str) -> str | None:
+    """The value of "- **<name>:** value" in an Agent workflow block (or a header list), or None."""
+    m = re.search(rf"^\s*[-*]\s*\*\*{re.escape(name)}\s*:?\s*\*\*\s*:?[ \t]*(.*)$", text or "", re.I | re.M)
+    return m.group(1).strip() if m else None
+
+
+def split_list(value: str | None) -> list[str]:
+    return [p.strip().strip("`").strip() for p in (value or "").split(",") if p.strip().strip("`").strip()]
+
+
+def parse_block(text: str) -> dict:
+    framework = (block_line(text, "Framework") or "").replace("`", "").strip().split(" ")[0].strip(".,;").lower()
+    prefix = re.match(r"`?([A-Z]{2,4})\b", block_line(text, "ID prefix") or "")
+    notes = split_list(block_line(text, "Release notes"))
+    raw = block_line(text, "Framework")
+    return {"framework": framework if framework in FRAMEWORKS else "none",
+            "framework_invalid": bool(raw) and framework not in FRAMEWORKS,
+            "framework_raw": block_line(text, "Framework"),
+            "prefix": prefix.group(1) if prefix and prefix.group(1) not in NOT_ISSUES else None,
+            "hi_areas": [a for a in split_list(block_line(text, "Hi areas")) if SLUG.match(a)],
+            "release_notes": (notes[0], notes[1]) if len(notes) >= 2 else (notes[0], "English") if notes
+            else DEFAULT_RELEASE_NOTES,
+            "extra_labels": split_list(block_line(text, "Extra labels"))}
+
+
+def read_block(top) -> dict:
+    text = ""
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        path = Path(top) / name
+        if path.is_file():
+            text += path.read_text(encoding="utf-8", errors="replace") + "\n"
+    return parse_block(text)
+
+
+def project_block(con, project: str, offline: bool = False) -> dict | None:
+    """The block of the project's checkout in the working directory, else of AGENTS.md on its default
+    branch; None when neither can be read."""
+    info = checkout_info(Path.cwd())
+    if info and info[0] == project:
+        return read_block(info[2])
+    if offline:
+        return None
+    repo = con.execute("SELECT repo FROM projects WHERE name = ?", (project,)).fetchone()["repo"]
+    try:
+        return parse_block(fetch_file(repo, "AGENTS.md") or "")
+    except GhError:
+        return None
+
+
+# ---------------------------------------------------------------- epics: GitHub state
+
+# Labels of the epics scheme (claude/frameworks/epics.md, "Labels"): name -> (colour, description).
+TYPES = ("fix", "user-requested", "planned", "optimization", "infrastructure", "security", "visibility",
+         "maintenance", "research")
+SCHEME_LABELS = {
+    "risk:Lo": ("c2e0c6", "Risk Lo: a mistake is visible and cheap"),
+    "risk:Med": ("fbca04", "Risk Med: caught by the standard tests"),
+    "risk:Hi": ("d93f0b", "Risk Hi: a mistake is silent or costly"),
+    "size:Sm": ("c5def5", "Size Sm: about one session"),
+    "size:Md": ("77b5f0", "Size Md: one to two sessions"),
+    "size:Lg": ("1d76db", "Size Lg: more than two sessions"),
+    "type:fix": ("d73a4a", "Something does not work as intended"),
+    "type:user-requested": ("a2eeef", "Asked for by a user"),
+    "type:planned": ("0052cc", "New capability we planned"),
+    "type:optimization": ("0e8a16", "Same behaviour, faster, cheaper or smaller"),
+    "type:infrastructure": ("5319e7", "CI, deploy, hosting, data stores, agent and dev tooling"),
+    "type:security": ("b60205", "Vulnerability, secrets, auth or privacy hardening"),
+    "type:visibility": ("f9d0c4", "Marketing, SEO, public presence"),
+    "type:maintenance": ("cfd3d7", "Docs, chores, dependency bumps, refactors"),
+    "type:research": ("d4c5f9", "Spike or research; the outcome is a decision or report"),
+    "epic": ("3e4b9e", "This issue is an epic"),
+    "needs:filipe": ("fef2c0", "Waiting on Filipe's decision"),
+    "blocked": ("000000", "Blocked by something outside the project"),
+}
+EPIC_LABEL_COLOR, HI_LABEL_COLOR = "c5b4e3", "9e1c23"
+RATING_PREFIXES = ("risk:", "size:", "type:", "epic:", "hi:")
+EPIC_DOC = "docs/epics/{slug}.md"
+MARKER = "<!-- epics-migrate:{kind} -->"
+PART_OF = r"\bpart\s+of\s*:?\s+#{n}\b"
+HEADING_SCOPE = re.compile(r"^#{1,4}\s*Scope\b", re.I | re.M)
+HEADING_ACCEPTANCE = re.compile(r"^#{1,4}\s*Acceptance\b", re.I | re.M)
+ORDER_LIST = re.compile(r"^#{1,6}\s+.*\b(?:suggested|recommended|execution|work)\s+order\b", re.I | re.M)
+
+
+def scheme_labels(slugs, areas) -> dict[str, tuple[str, str]]:
+    labels = dict(SCHEME_LABELS)
+    for slug in slugs:
+        labels[f"epic:{slug}"] = (EPIC_LABEL_COLOR, f"Belongs to the {slug} epic")
+    for area in areas:
+        labels[f"hi:{area}"] = (HI_LABEL_COLOR, f"Hi-risk area: {area}")
+    return labels
+
+
+ISSUE_FIELDS = """
+  id databaseId number title body state stateReason
+  labels(first: 50) { nodes { name } }
+  milestone { number title state }
+  parent { number state }
+  subIssues(first: 100) { nodes { number state } }
+  blockedBy(first: 50) { nodes { number } }
+  linkedPrs: closedByPullRequestsReferences(first: 1, includeClosedPrs: true) { totalCount }
+  closedEvents: timelineItems(itemTypes: [CLOSED_EVENT], last: 1) { nodes { ... on ClosedEvent { closer { __typename } } } }
+  comments(last: 50) { nodes { body } }
+"""
+REPO_ISSUES_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 50, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { %s }
+    }
+    milestones(first: 100, states: [OPEN, CLOSED]) { nodes { number title state dueOn description } }
+    labels(first: 100) { nodes { name color description } }
+  }
+}
+""" % ISSUE_FIELDS
+ONE_ISSUE_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      %s
+      parent { number title state subIssues(first: 100) { nodes { number state } } }
+      milestone { number title state open: issues(states: OPEN, first: 100) { totalCount nodes { number } }
+                  closed: issues(states: CLOSED) { totalCount } }
+    }
+  }
+}
+""" % ISSUE_FIELDS.replace("milestone { number title state }", "").replace("parent { number state }", "")
+
+
+def issue_record(n: dict) -> dict:
+    """One GitHub issue as the epics code reads it."""
+    m, p = n.get("milestone") or None, n.get("parent") or None
+    closers = [e.get("closer") for e in (n.get("closedEvents") or {}).get("nodes") or [] if e]
+    return {
+        "id": n.get("id"), "db": n.get("databaseId"), "number": n["number"], "title": n.get("title") or "",
+        "body": n.get("body") or "", "state": n.get("state"), "reason": n.get("stateReason"),
+        "labels": [x["name"] for x in (n.get("labels") or {}).get("nodes") or []],
+        "milestone": m["title"] if m else None, "milestone_number": m["number"] if m else None,
+        "milestone_state": m.get("state") if m else None,
+        "milestone_open": [x["number"] for x in (m.get("open") or {}).get("nodes") or []] if m else [],
+        "milestone_closed": (m.get("closed") or {}).get("totalCount", 0) if m else 0,
+        "parent": p["number"] if p else None, "parent_state": p.get("state") if p else None,
+        "parent_subs": [(x["number"], x["state"]) for x in (p.get("subIssues") or {}).get("nodes") or []] if p else [],
+        "subs": [(x["number"], x["state"]) for x in (n.get("subIssues") or {}).get("nodes") or []],
+        "blocked_by": [x["number"] for x in (n.get("blockedBy") or {}).get("nodes") or []],
+        "linked_pr": ((n.get("linkedPrs") or {}).get("totalCount") or 0) > 0,
+        "closer": closers[-1]["__typename"] if closers and closers[-1] else None,
+        "comments": [c.get("body") or "" for c in (n.get("comments") or {}).get("nodes") or []],
+    }
+
+
+def fetch_repo_state(repo: str) -> dict:
+    owner, name = repo.split("/", 1)
+    issues, after, data = [], None, {}
+    while True:
+        data = graphql(REPO_ISSUES_QUERY, owner=owner, name=name, after=after).get("repository") or {}
+        page = data.get("issues") or {}
+        issues += [issue_record(n) for n in page.get("nodes") or [] if n]
+        if not (page.get("pageInfo") or {}).get("hasNextPage"):
+            break
+        after = page["pageInfo"]["endCursor"]
+    return {"issues": issues,
+            "milestones": [{"number": m["number"], "title": m["title"], "state": m["state"],
+                            "due": (m.get("dueOn") or "")[:10] or None, "description": m.get("description") or ""}
+                           for m in (data.get("milestones") or {}).get("nodes") or []],
+            "labels": [{"name": x["name"], "color": (x.get("color") or "").lower(),
+                        "description": x.get("description") or ""}
+                       for x in (data.get("labels") or {}).get("nodes") or []]}
+
+
+def fetch_one_issue(repo: str, number: int) -> dict | None:
+    owner, name = repo.split("/", 1)
+    node_ = (graphql(ONE_ISSUE_QUERY, owner=owner, name=name, number=number).get("repository") or {}).get("issue")
+    return issue_record(node_) if node_ else None
+
+
+def gh_write(repo: str, method: str, path: str, fields=(), raw=()) -> dict | None:
+    """One REST write to the repo: -f fields go as strings, -F raw ones as numbers, true, false or null.
+    No retry: a lost answer would make a duplicate."""
+    args = ["api", "-X", method, f"repos/{repo}/{path}"]
+    for key, value in fields:
+        args += ["-f", f"{key}={value}"]
+    for key, value in raw:
+        args += ["-F", f"{key}={value}"]
+    out = gh(args, retries=0)
+    try:
+        return json.loads(out) if out and out.strip() else None
+    except json.JSONDecodeError:
+        return None
+
+
+def qlabel(name: str) -> str:
+    from urllib.parse import quote
+    return quote(name, safe="")
+
+
+def title_id(title: str) -> str | None:
+    m = GH_TITLE_ID.match(title or "")
+    return norm_issue(m.group(1)) if m else None
+
+
+def issue_for_id(repo: str, iid: str, block: dict) -> dict | None:
+    """The GitHub issue of an ID: <prefix>-<n> is issue n (its title must carry the ID); a legacy ID is
+    found by its title, or after the migration by the issue's `Formerly <ID>:` comment."""
+    m = re.fullmatch(r"([A-Z]{2,4})-(\d+)", iid or "")
+    if m and block.get("prefix") and m.group(1) == block["prefix"]:
+        found = fetch_one_issue(repo, int(m.group(2)))
+        return found if found and title_id(found["title"]) == iid else None
+    legacy = find_issue(repo, iid)
+    if legacy:
+        return fetch_one_issue(repo, legacy["number"])
+    out = gh(["issue", "list", "-R", repo, "--state", "all", "--limit", "20", "--search",
+              f'"Formerly {iid}" in:comments', "--json", "number,title,state"])
+    for item in sorted(json.loads(out or "[]"), key=lambda i: i["number"]):
+        found = fetch_one_issue(repo, item["number"])
+        if found and former_id(found) == iid:
+            return found
+    # GitHub's search index can lag behind a fresh migration: read every issue instead
+    return next((i for i in sorted(fetch_repo_state(repo)["issues"], key=lambda i: i["number"])
+                 if former_id(i) == iid), None)
+
+
+def epic_lines(issue: dict) -> tuple[list[str], int | None, bool]:
+    """What `start` prints for an issue under epics, the epic's number, and whether this issue is the epic's
+    last open sub-issue (its PR then closes the epic too)."""
+    n, epic = issue["number"], issue["parent"]
+    last = bool(epic) and all(s == "CLOSED" for num, s in issue["parent_subs"] if num != n)
+    slug = next((x.split(":", 1)[1] for x in issue["labels"] if x.startswith("epic:")), None)
+    lines = [f"GitHub issue: #{n} ({issue['state'].lower()}) · epic "
+             + (f"#{epic} {slug or '(no epic: label)'}" if epic else "none (no parent epic: drift D4)")
+             + f" · milestone {issue['milestone'] or 'none (later work)'}"]
+    if issue["milestone"]:
+        others = [x for x in issue["milestone_open"] if x != n]
+        if not others and issue["state"] == "OPEN":
+            lines.append(f"Milestone end: #{n} is the last open issue of \"{issue['milestone']}\": record the seen "
+                         "rating, run `change-ledger roadmap --write` and `change-ledger milestone`, and walk the "
+                         "milestone-close checklist")
+        elif not issue["milestone_closed"]:
+            lines.append(f"Milestone start: nothing in \"{issue['milestone']}\" is closed yet: check each of its "
+                         "issues has a current rating, its roadmap row and its dependencies")
+    links = [f"Closes #{n}"] + ([f"Closes #{epic}" if last else f"Part of #{epic}"] if epic else [])
+    lines.append("PR body: " + " / ".join(f"\"{x}\"" for x in links)
+                 + (" (last open sub-issue: the PR closes the epic too)" if last else ""))
+    if epic and issue["parent_state"] == "CLOSED":
+        lines.append(f"Epic #{epic} is closed: reopen it (`gh issue reopen {epic}`), since it has open work again")
+    return lines, epic, last
+
+
+# ---------------------------------------------------------------- epics: drift (claude/frameworks/epics.md)
+
+def roadmap_epics(text: str) -> dict[str, int | None]:
+    """The roadmap's Epics table: slug -> epic issue number (from "#N", an ID with its number, or an issue URL)."""
+    out: dict[str, int | None] = {}
+    lines = (text or "").splitlines()
+    for i, line in enumerate(lines):
+        cells = table_cells(line)
+        if not cells or strip_md(cells[0]) != "Epic" or "Issue" not in [strip_md(c) for c in cells]:
+            continue
+        col = [strip_md(c) for c in cells].index("Issue")
+        for row_line in lines[i + 2:]:
+            row = table_cells(row_line)
+            if row is None:
+                break
+            slug = strip_md(row[0])
+            cell = row[col] if col < len(row) else ""
+            m = re.search(r"/issues/(\d+)", cell) or re.search(r"#(\d+)", cell) or re.search(r"-(\d+)\b", strip_md(cell))
+            if slug:
+                out[slug] = int(m.group(1)) if m else None
+        break
+    return out
+
+
+def epics_drift(block: dict, state: dict, roadmap_text: str, top: Path | None) -> dict[str, list[list]]:
+    """Each epics drift check (D1-D15) -> rows [issue, detail]. Pure: GitHub state and files are passed in."""
+    issues = state["issues"]
+    by_number = {i["number"]: i for i in issues}
+    roadmap = parse_roadmap(roadmap_text or "")
+    table_epics = roadmap_epics(roadmap_text or "")
+    areas = set(block.get("hi_areas") or [])
+    epics = {i["number"]: i for i in issues if "epic" in i["labels"] or i["number"] in table_epics.values()}
+    epic_by_slug = {}
+    for e in epics.values():
+        for x in e["labels"]:
+            if x.startswith("epic:"):
+                epic_by_slug.setdefault(x.split(":", 1)[1], e["number"])
+    d: dict[str, list[list]] = {k: [] for k in ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10",
+                                                 "D11", "D12", "D13", "D14", "D15")}
+    open_ms = [m["title"] for m in state["milestones"] if m["state"] == "OPEN"]
+    if len(open_ms) > 3:
+        d["D1"].append(["-", f"{len(open_ms)} open milestones: {', '.join(open_ms)}"])
+    row_of = {}
+    for i in issues:
+        iid = title_id(i["title"])
+        if iid:
+            row_of.setdefault(iid, []).append(i)
+    for i in issues:
+        ref = f"#{i['number']}"
+        if i["reason"] in ("NOT_PLANNED", "DUPLICATE") and i["state"] == "CLOSED":
+            continue
+        want_id = f"{block['prefix']}-{i['number']}" if block.get("prefix") else None
+        have_id = title_id(i["title"])
+        if want_id and have_id and have_id != want_id:
+            d["D9"].append([ref, f"title starts with {have_id}, not {want_id}"])
+        if i["number"] in epics:
+            e = i
+            slugs = [x.split(":", 1)[1] for x in e["labels"] if x.startswith("epic:")]
+            if "epic" not in e["labels"]:
+                d["D12"].append([ref, "epic without the `epic` label"])
+            for slug in slugs[:1]:
+                doc = EPIC_DOC.format(slug=slug)
+                if top is not None and not (Path(top) / doc).is_file():
+                    d["D12"].append([ref, f"no {doc}"])
+                if doc not in e["body"]:
+                    d["D12"].append([ref, f"body does not link {doc}"])
+                if slug not in table_epics:
+                    d["D10"].append([ref, f"epic {slug} is not in the roadmap's Epics table"])
+            if not slugs:
+                d["D12"].append([ref, "epic without an `epic:<slug>` label"])
+            continue
+        labels = i["labels"]
+        iid = title_id(i["title"])
+        rec = roadmap.get(iid) if iid else None
+        later = i["state"] == "OPEN" and rec is not None and strip_md(rec.get("milestone") or "-") in ("-", "—", "")
+        if not i["milestone"] and not later:
+            d["D2"].append([ref, "no milestone" + ("" if i["state"] == "OPEN" else " (closed)")])
+        if i["milestone"] and i["state"] == "OPEN" and i["milestone_state"] == "CLOSED":
+            d["D2"].append([ref, f"open in closed milestone {i['milestone']}"])
+        epic_labels = [x for x in labels if x.startswith("epic:")]
+        if len(epic_labels) != 1:
+            d["D3"].append([ref, f"{len(epic_labels)} epic: labels"])
+        if not i["parent"]:
+            d["D4"].append([ref, "no parent epic"])
+        elif len(epic_labels) == 1:
+            want = epic_by_slug.get(epic_labels[0].split(":", 1)[1])
+            if want != i["parent"]:
+                d["D4"].append([ref, f"parent #{i['parent']} but label {epic_labels[0]}"
+                                + (f" (epic #{want})" if want else " (no such epic)")])
+        types = [x for x in labels if x.startswith("type:")]
+        if len(types) != 1:
+            d["D5"].append([ref, f"{len(types)} type: labels"])
+        risks, sizes = [x for x in labels if x.startswith("risk:")], [x for x in labels if x.startswith("size:")]
+        if len(risks) != 1 or len(sizes) != 1:
+            d["D6"].append([ref, f"{len(risks)} risk: and {len(sizes)} size: labels"])
+        his = [x.split(":", 1)[1] for x in labels if x.startswith("hi:")]
+        if "risk:Hi" in labels and not his:
+            d["D7"].append([ref, "risk:Hi without a hi: area"])
+        for area in his:
+            if area not in areas:
+                d["D7"].append([ref, f"hi:{area} is not in the block's Hi areas"])
+        if (i["state"] == "CLOSED" and i["reason"] != "NOT_PLANNED" and not i["linked_pr"]
+                and i["closer"] not in ("PullRequest", "Commit")
+                and not any(re.search(r"\bCompleted in [0-9a-f]{7,40}\b", c) for c in i["comments"])):
+            d["D8"].append([ref, "closed as completed with no linked PR or closing commit"])
+        if not iid:
+            d["D9"].append([ref, "title does not start with an ID"])
+        elif rec is None:
+            d["D10"].append([ref, f"{iid} has no roadmap row"])
+        if i["state"] == "OPEN" and not (HEADING_SCOPE.search(i["body"]) and HEADING_ACCEPTANCE.search(i["body"])):
+            d["D15"].append([ref, "body lacks ## Scope or ## Acceptance"])
+    for iid, rec in roadmap.items():
+        if iid not in row_of:
+            m = re.fullmatch(r"([A-Z]{2,4})-(\d+)", iid)
+            other = by_number.get(int(m.group(2))) if m and m.group(1) == block.get("prefix") else None
+            d["D9"].append([iid, f"#{other['number']}'s title does not start with {iid}" if other
+                            else "roadmap row with no GitHub issue"])
+    for iid, items in row_of.items():
+        live = [x for x in items if not (x["state"] == "CLOSED" and x["reason"] in ("NOT_PLANNED", "DUPLICATE"))]
+        if len(live) > 1:
+            d["D14"].append([iid, ", ".join(f"#{x['number']}" for x in live)])
+    allowed = {k.lower() for k in scheme_labels(epic_by_slug, areas)} | {x.lower() for x in block.get("extra_labels") or []}
+    for label in state["labels"]:
+        if label["name"].lower() not in allowed:
+            d["D11"].append([label["name"], "label outside the scheme and Extra labels"])
+    if ORDER_LIST.search(roadmap_text or ""):
+        d["D13"].append(["ROADMAP", "has an order list section"])
+    return d
+
+
+DRIFT_TITLES = {
+    "D1": "more than 3 open milestones", "D2": "milestone", "D3": "epic label", "D4": "epic parent",
+    "D5": "type label", "D6": "risk and size labels", "D7": "Hi area", "D8": "closed without a PR",
+    "D9": "roadmap row or title ID", "D10": "missing roadmap row", "D11": "labels outside the scheme",
+    "D12": "epic issue", "D13": "order list", "D14": "duplicate ID", "D15": "issue body",
+}
+
+
+def print_drift(drift: dict[str, list[list]], rel: str, repo: str, count: int) -> None:
+    for key, rows in drift.items():
+        if rows:
+            print(f"{key} {DRIFT_TITLES[key]}:\n\n{md_table(['Issue', 'Detail'], rows)}\n")
+    total = sum(map(len, drift.values()))
+    print(f"{rel} against {repo} ({plural(count, 'issue')}): "
+          + ("zero drift" if not total else f"drift {total}: " + ", ".join(
+              f"{k} {len(v)}" for k, v in drift.items() if v)))
+
+
+# ---------------------------------------------------------------- epics: issues --new, --new-epic, --move
+
+def epic_body(repo: str, slug: str, definition: str) -> str:
+    doc = EPIC_DOC.format(slug=slug)
+    return (f"**Definition:** {definition}\n\n**Doc:** [{doc}](https://github.com/{repo}/blob/HEAD/{doc}): "
+            "decisions, reports, feedback, limitations and risks.\n\nThis epic's work is its sub-issues. It closes "
+            "with the PR that closes its last open sub-issue.")
+
+
+def ensure_labels(repo: str, state: dict, names, report=print) -> None:
+    have = {x["name"].lower() for x in state["labels"]}
+    for name in names:
+        if name.lower() in have:
+            continue
+        color, desc = (SCHEME_LABELS.get(name) or ((EPIC_LABEL_COLOR, f"Belongs to the {name[5:]} epic")
+                                                   if name.startswith("epic:") else
+                                                   (HI_LABEL_COLOR, f"Hi-risk area: {name[3:]}")))
+        gh_write(repo, "POST", "labels", [("name", name), ("color", color), ("description", desc)])
+        state["labels"].append({"name": name, "color": color, "description": desc})
+        have.add(name.lower())
+        report(f"  created label {name}")
+
+
+def add_blocked_by(repo: str, issue: dict, blockers: list[int], by_number: dict, report=print) -> None:
+    """GitHub dependencies; on a 404 or 422 from that endpoint, the `Depends on: #N` body line instead."""
+    for b in blockers:
+        if b in issue["blocked_by"]:
+            continue
+        try:
+            gh_write(repo, "POST", f"issues/{issue['number']}/dependencies/blocked_by", raw=[("issue_id", by_number[b]["db"])])
+            issue["blocked_by"].append(b)
+            report(f"  #{issue['number']} blocked by #{b}")
+        except GhError as err:
+            if not re.search(r"\b(404|422)\b|Not Found|Unprocessable", str(err)):
+                raise
+            line = f"Depends on: #{b}"
+            if line not in issue["body"]:
+                issue["body"] = (issue["body"].rstrip() + f"\n\n{line}").strip()
+                gh_write(repo, "PATCH", f"issues/{issue['number']}", [("body", issue["body"])])
+            report(f"  #{issue['number']}: dependencies endpoint failed ({err}); wrote \"{line}\" in the body")
+
+
+def set_parent(repo: str, epic: int, issue: dict) -> None:
+    gh_write(repo, "POST", f"issues/{epic}/sub_issues", raw=[("sub_issue_id", issue["db"]), ("replace_parent", "true")])
+    issue["parent"] = epic
+
+
+def cmd_issues_epics(args, project, info, block: dict) -> None:
+    repo, top = info[1], Path(info[2])
+    path = next((top / p for p in ROADMAP_PATHS if (top / p).exists()), None)
+    rel = str(path.relative_to(top)) if path else "ROADMAP.md (missing)"
+    if not (args.new or args.new_epic or args.move):
+        if args.yes:
+            die("--yes goes with --new, --new-epic or --move", 2)
+        state = fetch_repo_state(repo)
+        print_drift(epics_drift(block, state, path.read_text(encoding="utf-8") if path else "", top), rel, repo,
+                    len(state["issues"]))
+        return
+    if not block.get("prefix"):
+        die("the Agent workflow block has no \"ID prefix\" line", 2)
+    state = fetch_repo_state(repo)
+    by_number = {i["number"]: i for i in state["issues"]}
+    epics = {x.split(":", 1)[1]: i for i in state["issues"] if "epic" in i["labels"]
+             for x in i["labels"] if x.startswith("epic:")}
+    if args.new_epic:
+        slug = args.new_epic
+        if not SLUG.match(slug) or not args.title or not args.definition:
+            die("--new-epic <slug> needs a kebab-case slug, --title and --definition", 2)
+        if slug in epics:
+            die(f"epic {slug} already exists: #{epics[slug]['number']}", 2)
+        print(f"{repo}: new epic \"{block['prefix']}-<n>: {args.title}\" with labels epic, epic:{slug}; "
+              f"its doc is {EPIC_DOC.format(slug=slug)} (write it in this PR)")
+        if not args.yes:
+            print("run again with --yes to create it")
+            return
+        ensure_labels(repo, state, ["epic", f"epic:{slug}"])
+        made = gh_write(repo, "POST", "issues", [("title", args.title), ("body", epic_body(repo, slug, args.definition)),
+                                                 ("labels[]", "epic"), ("labels[]", f"epic:{slug}")])
+        n = made["number"]
+        gh_write(repo, "PATCH", f"issues/{n}", [("title", f"{block['prefix']}-{n}: {args.title}")])
+        print(f"created {block['prefix']}-{n}: {made.get('html_url', '')}\nroadmap Epics row: "
+              f"| {slug} | [{block['prefix']}-{n}](https://github.com/{repo}/issues/{n}) | "
+              f"[{EPIC_DOC.format(slug=slug)}]({EPIC_DOC.format(slug=slug)}) |")
+        return
+    if args.move:
+        issue = by_number.get(args.move)
+        if not issue or not args.epic or not args.why:
+            die("--move <N> needs an existing issue, --epic <slug> and --why", 2)
+        if args.epic not in epics:
+            die(f"no epic {args.epic} (an issue labelled epic and epic:{args.epic})", 2)
+        epic = epics[args.epic]
+        old = [x for x in issue["labels"] if x.startswith("epic:")]
+        print(f"#{issue['number']}: {', '.join(old) or 'no epic'} -> epic:{args.epic} (parent #{epic['number']}); "
+              f"comment: {args.why}" + ("; reopens the epic" if epic["state"] == "CLOSED" else ""))
+        if not args.yes:
+            print("run again with --yes to move it")
+            return
+        for x in old:
+            if x != f"epic:{args.epic}":
+                gh_write(repo, "DELETE", f"issues/{issue['number']}/labels/{qlabel(x)}")
+        ensure_labels(repo, state, [f"epic:{args.epic}"])
+        gh_write(repo, "POST", f"issues/{issue['number']}/labels", [("labels[]", f"epic:{args.epic}")])
+        if epic["state"] == "CLOSED":
+            gh_write(repo, "PATCH", f"issues/{epic['number']}", [("state", "open")])
+        set_parent(repo, epic["number"], issue)
+        gh_write(repo, "POST", f"issues/{issue['number']}/comments",
+                 [("body", f"Moved to epic {args.epic} (#{epic['number']}): {args.why}")])
+        print(f"moved #{issue['number']} to {args.epic}")
+        return
+    # --new
+    title = args.new
+    typ = (args.type or "").removeprefix("type:")
+    risk, size = validated(args.risk, RISKS, "--risk"), validated(args.size, SIZES, "--size")
+    areas = split_list(args.hi)
+    problems = []
+    if args.epic not in epics:
+        problems.append(f"no epic {args.epic!r}")
+    if typ not in TYPES:
+        problems.append(f"--type takes {', '.join(TYPES)}")
+    if not risk or not size:
+        problems.append("--risk and --size are required")
+    if (risk == "Hi") != bool(areas) or any(a not in block["hi_areas"] for a in areas):
+        problems.append(f"--hi names one or more of {', '.join(block['hi_areas']) or '(no Hi areas)'} exactly when risk is Hi")
+    milestone = next((m for m in state["milestones"] if m["title"] == args.milestone), None) if args.milestone else None
+    if args.milestone and not (milestone and milestone["state"] == "OPEN"):
+        problems.append(f"no open milestone {args.milestone!r}")
+    blockers = [int(x.strip().lstrip("#")) for x in (args.blocked_by or "").split(",") if x.strip()]
+    if any(b not in by_number for b in blockers):
+        problems.append("--blocked-by names an issue that does not exist")
+    body = Path(args.body_file).read_text(encoding="utf-8") if args.body_file and Path(args.body_file).is_file() else ""
+    if not (HEADING_SCOPE.search(body) and HEADING_ACCEPTANCE.search(body)):
+        problems.append("--body-file must exist and have ## Scope and ## Acceptance")
+    if problems:
+        die("; ".join(problems), 2)
+    epic = epics[args.epic]
+    labels = [f"epic:{args.epic}", f"type:{typ}", f"risk:{risk}", f"size:{size}"] + [f"hi:{a}" for a in areas]
+    print(f"{repo}: new issue \"{block['prefix']}-<n>: {title}\" · {', '.join(labels)} · parent #{epic['number']} · "
+          f"milestone {args.milestone or 'none (later)'}" + (f" · blocked by {', '.join(f'#{b}' for b in blockers)}" if blockers else ""))
+    if not args.yes:
+        print("run again with --yes to create it")
+        return
+    ensure_labels(repo, state, labels)
+    fields = [("title", title), ("body", body)] + [("labels[]", x) for x in labels]
+    made = gh_write(repo, "POST", "issues", fields, [("milestone", milestone["number"])] if milestone else [])
+    n = made["number"]
+    iid = f"{block['prefix']}-{n}"
+    gh_write(repo, "PATCH", f"issues/{n}", [("title", f"{iid}: {title}")])
+    new = {"number": n, "db": made.get("id"), "body": body, "blocked_by": [], "parent": None}
+    if epic["state"] == "CLOSED":
+        gh_write(repo, "PATCH", f"issues/{epic['number']}", [("state", "open")])
+        print(f"  reopened epic #{epic['number']}")
+    set_parent(repo, epic["number"], new)
+    add_blocked_by(repo, new, blockers, by_number)
+    print(f"created {iid}: {made.get('html_url', '')}\nroadmap row: | [{iid}](https://github.com/{repo}/issues/{n}) | "
+          f"{title} | {args.epic} | {typ} | {args.milestone or '-'} | {risk}/- | {size}/- | Planned |")
+
+
+# ---------------------------------------------------------------- epics: milestone
+
+def cmd_milestone(args) -> None:
+    con = connect()
+    project, info = here(con, args.project)
+    block = read_block(info[2]) if info else project_block(con, project["name"]) or {}
+    if (block or {}).get("framework") != "epics":
+        die("`milestone` is for projects with **Framework:** epics", 2)
+    state = fetch_repo_state(project["repo"])
+    title = args.title
+    if not title:
+        row = None
+        with contextlib.suppress(SystemExit):
+            row = resolve_change(con, args)
+        issue = issue_for_id(project["repo"], row["issue"], block) if row and row["issue"] else None
+        title = issue["milestone"] if issue else None
+    if not title:
+        opened = [m["title"] for m in state["milestones"] if m["state"] == "OPEN"]
+        die("name the milestone: " + (", ".join(opened) or "no open milestones"), 2)
+    ms = next((m for m in state["milestones"] if m["title"] == title), None)
+    if not ms:
+        die(f"no milestone {title!r}", 2)
+    items = [i for i in state["issues"] if i["milestone"] == title and "epic" not in i["labels"]]
+    still = [i for i in items if i["state"] == "OPEN"]
+    done = [i for i in items if i["state"] == "CLOSED" and i["reason"] != "NOT_PLANNED"]
+    print(f"{title} ({ms['state'].lower()}): {plural(len(done), 'closed issue')}, {len(still)} open"
+          + (f": {', '.join('#' + str(i['number']) for i in still)}" if still else ""))
+    path, lang = block["release_notes"]
+    print(f"\nRelease notes draft for {path} ({lang}); rewrite it by the value delivered, not issue by issue:\n")
+    print(f"## {title}\n")
+    by_type: dict[str, list[dict]] = {}
+    for i in done:
+        typ = next((x[5:] for x in i["labels"] if x.startswith("type:")), "other")
+        by_type.setdefault(typ, []).append(i)
+    for typ in (*TYPES, "other"):
+        if typ in by_type:
+            print(f"### {typ}\n")
+            for i in by_type[typ]:
+                text = re.sub(rf"^\s*{ISSUE_RE}\s*:\s*", "", i["title"])
+                print(f"- {text} (#{i['number']})")
+            print()
+    template = Path(__file__).resolve().parents[2] / "claude" / "templates" / "epics" / "milestone-close.md"
+    if template.is_file():
+        print(template.read_text(encoding="utf-8").replace("<milestone title>", title)
+              .replace("<Release notes path>", path).replace("<language>", lang).rstrip())
+
+
+# ---------------------------------------------------------------- epics: migrate (claude/frameworks/epics-migration.md)
+
+PLAN_COLUMNS = {
+    "labels": ["Action", "Label", "New name", "Issues"],
+    "milestones": ["Action", "Title", "New title", "State", "Due", "Value delivered"],
+    "epics": ["Slug", "Issue", "Title", "Definition"],
+    "issues": ["Issue", "Action", "Title", "Epic", "Type", "Risk", "Size", "Hi", "Milestone", "Blocked by",
+               "Commit", "Into", "Body", "Comment"],
+}
+PLAN_HEADING = re.compile(r"^#{2,6}\s+(?:\d+[.)]\s*)?(labels|milestones|epics|issues)\s*$", re.I)
+ISSUE_ACTIONS = ("keep", "later", "merge", "not-planned", "completed", "flag")
+WORK_ACTIONS = ("keep", "later", "completed")
+OLD_ROADMAP = "docs/history/ROADMAP-phases.md"
+
+
+def parse_plan(text: str) -> tuple[dict, list[str]]:
+    """The proposal file's header and four tables; errors V1 (header) and V2 (tables)."""
+    errors: list[str] = []
+    header = {"repo": (block_line(text, "Repo") or "").strip("` "), "prefix": (block_line(text, "Prefix") or "").strip("` "),
+              "hi_areas": split_list(block_line(text, "Hi areas")), "extra_labels": split_list(block_line(text, "Extra labels"))}
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", header["repo"]):
+        errors.append("V1 header: no **Repo:** owner/name")
+    if not re.fullmatch(r"[A-Z]{2,4}", header["prefix"]):
+        errors.append("V1 header: **Prefix:** must be 2-4 capital letters")
+    elif header["prefix"] in NOT_ISSUES:
+        errors.append(f"V1 header: **Prefix:** {header['prefix']} is a word change-ledger never reads as an ID; pick another")
+    if not header["hi_areas"] or any(not SLUG.match(a) for a in header["hi_areas"]):
+        errors.append("V1 header: **Hi areas:** must list one or more kebab-case slugs")
+    tables: dict[str, list[dict]] = {}
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        m = PLAN_HEADING.match(lines[i].strip())
+        i += 1
+        if not m:
+            continue
+        key = m.group(1).lower()
+        while i < len(lines) and not table_cells(lines[i]) and not lines[i].lstrip().startswith("#"):
+            i += 1
+        cells = table_cells(lines[i]) if i < len(lines) else None
+        if not cells:
+            errors.append(f"V2 tables: section {key} has no table")
+            continue
+        if [strip_md(c) for c in cells] != PLAN_COLUMNS[key]:
+            errors.append(f"V2 tables: {key} columns must be {' | '.join(PLAN_COLUMNS[key])}")
+            continue
+        rows = []
+        i += 1
+        while i < len(lines):
+            row = table_cells(lines[i])
+            if row is None:
+                break
+            i += 1
+            if all(re.fullmatch(r":?-{3,}:?", c) for c in row if c):
+                continue
+            row += [""] * (len(cells) - len(row))
+            rows.append({col: row[n].replace("\\|", "|").strip() for n, col in enumerate(PLAN_COLUMNS[key])})
+        tables[key] = rows
+    for key in PLAN_COLUMNS:
+        if key not in tables and not any(e.startswith(f"V2 tables: {key}") or f"section {key}" in e for e in errors):
+            errors.append(f"V2 tables: no \"{key.capitalize()}\" section")
+    return {"header": header, **{k: tables.get(k, []) for k in PLAN_COLUMNS}}, errors
+
+
+def issue_ref(cell: str) -> int | None:
+    m = re.fullmatch(r"#?(\d+)", (cell or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def refs(cell: str) -> list[int | None]:
+    return [issue_ref(x) for x in (cell or "").split(",") if x.strip() and x.strip() != "-"]
+
+
+def split_title(title: str, known: set | frozenset = frozenset()) -> tuple[str | None, str]:
+    """(the ID at the start of a title, the text after it). An ID needs its colon, unless the old roadmap knows
+    it ("7.2 Export"), so "Node-18 upgrade" has no ID."""
+    cur = (title or "").strip()
+    m = GH_TITLE_ID.match(cur)
+    if m and norm_issue(m.group(1)):
+        return norm_issue(m.group(1)), cur[m.end():].strip()
+    m = re.match(rf"^\s*({ISSUE_RE})\s+(?=\S)", cur)
+    if m and norm_issue(m.group(1)) in known:
+        return norm_issue(m.group(1)), cur[m.end():].strip()
+    return None, cur
+
+
+def desired_title(issue: dict, text: str, prefix: str, known: set | frozenset = frozenset()) -> str:
+    """"<prefix>-<number>: <text>". Every issue gets its new ID: a legacy ID at the start of the title is
+    dropped (its `Formerly` comment keeps it searchable). Blank text keeps the current text."""
+    rest = split_title(issue["title"], known)[1]
+    return f"{prefix}-{issue['number']}: {(text or rest).strip()}"
+
+
+FORMERLY = re.compile(r"^Formerly (\S+?):", re.M)
+
+
+def former_id(issue: dict) -> str | None:
+    """The legacy ID recorded by the migration's `Formerly <ID>:` comment."""
+    for c in issue.get("comments") or []:
+        m = FORMERLY.search(c) if MARKER.format(kind="formerly") in c else None
+        if m:
+            return norm_issue(m.group(1))
+    return None
+
+
+def has_marker(issue: dict, kind: str) -> bool:
+    return any(MARKER.format(kind=kind) in c for c in issue["comments"])
+
+
+class Migration:
+    """A proposal file checked against the repo's GitHub state, and the writes that make GitHub match it."""
+
+    def __init__(self, plan: dict, state: dict, repo: str, top: Path, block: dict):
+        self.plan, self.state, self.repo, self.top, self.block = plan, state, repo, Path(top), block
+        h = plan["header"]
+        self.prefix, self.areas, self.extra = h["prefix"], h["hi_areas"], h["extra_labels"]
+        self.by_number = {i["number"]: i for i in state["issues"]}
+        self.rows = {}
+        for r in plan["issues"]:
+            n = issue_ref(r["Issue"])
+            if n is not None and n not in self.rows:
+                self.rows[n] = r
+        self.slugs = [e["Slug"] for e in plan["epics"]]
+        self.final_ms = {(m["New title"] if m["Action"].lower() == "rename" and m["New title"] else m["Title"]): m
+                         for m in plan["milestones"]}
+        old = self.top / OLD_ROADMAP
+        self.old_roadmap = parse_roadmap(old.read_text(encoding="utf-8")) if old.is_file() else {}
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+        self.owner: list[str] = []
+
+    # -- lookups against the current state
+
+    def label_names(self) -> dict[str, dict]:
+        return {x["name"].lower(): x for x in self.state["labels"]}
+
+    def milestone(self, title: str) -> dict | None:
+        return next((m for m in self.state["milestones"] if m["title"] == title), None)
+
+    def epic_number(self, slug: str) -> int | None:
+        row = next((e for e in self.plan["epics"] if e["Slug"] == slug), None)
+        if row and issue_ref(row["Issue"]):
+            return issue_ref(row["Issue"])
+        found = [i["number"] for i in self.state["issues"]
+                 if "epic" in i["labels"] and f"epic:{slug}" in i["labels"]]
+        return min(found) if found else None
+
+    def epic_issues(self) -> set[int]:
+        nums = {issue_ref(e["Issue"]) for e in self.plan["epics"] if issue_ref(e["Issue"])}
+        nums |= {i["number"] for i in self.state["issues"] if "epic" in i["labels"]
+                 and any(x.startswith("epic:") and x[5:] in self.slugs for x in i["labels"])}
+        return nums
+
+    def body_path(self, cell: str) -> Path | None:
+        """A Body file inside the checkout; None for a path that leaves it (its text would go to GitHub)."""
+        path = (self.top / cell).resolve()
+        return path if path.is_relative_to(self.top.resolve()) else None
+
+    def commit_exists(self, sha: str) -> bool:
+        return git(self.top, "cat-file", "-e", f"{sha}^{{commit}}") is not None
+
+    # -- validation (V3-V15; V1 and V2 come from parse_plan)
+
+    def validate(self) -> None:
+        e, w = self.errors, self.warnings
+        if self.plan["header"]["repo"] and self.plan["header"]["repo"].lower() != self.repo.lower():
+            e.append(f"V1 header: Repo {self.plan['header']['repo']} is not this checkout's origin {self.repo}")
+        for old in sorted(x for x in self.old_roadmap if x.startswith(f"{self.prefix}-")):
+            e.append(f"V14 IDs: {OLD_ROADMAP} has {old}, shaped like a new ID: pick a Prefix the old roadmap never used")
+        epics = self.epic_issues()
+        seen = set()
+        for r in self.plan["issues"]:
+            n = issue_ref(r["Issue"])
+            if n is None or n not in self.by_number:
+                e.append(f"V3 coverage: row {r['Issue'] or '(blank)'} names no issue of {self.repo}")
+            elif n in seen:
+                e.append(f"V3 coverage: #{n} has two rows")
+            seen.add(n)
+        for i in self.state["issues"]:
+            if i["number"] in epics or (i["state"] == "CLOSED" and i["reason"] == "NOT_PLANNED"):
+                continue
+            if i["number"] not in self.rows:
+                e.append(f"V3 coverage: #{i['number']} has no row")
+        # epics
+        seen_slugs, seen_epics = set(), set()
+        for ep in self.plan["epics"]:
+            slug, n = ep["Slug"], ep["Issue"].strip().lower()
+            if not SLUG.match(slug) or len(slug.split("-")) > 3:
+                e.append(f"V7 epic: slug {slug!r} must be kebab case, at most 3 words")
+            if slug in seen_slugs:
+                e.append(f"V7 epic: {slug} listed twice")
+            seen_slugs.add(slug)
+            if n != "new":
+                num = issue_ref(n)
+                if num is None or num not in self.by_number:
+                    e.append(f"V7 epic: {slug} names {ep['Issue']!r}, not an existing #N or new")
+                elif num in seen_epics:
+                    e.append(f"V7 epic: #{num} is two epics")
+                elif num in self.rows:
+                    e.append(f"V7 epic: #{num} is an epic and also has an Issues row")
+                seen_epics.add(num)
+            if not ep["Title"] or not ep["Definition"]:
+                e.append(f"V7 epic: {slug} needs a Title and a Definition")
+        # milestones
+        ms_titles = {m["title"] for m in self.state["milestones"]}
+        listed = set()
+        for m in self.plan["milestones"]:
+            act = m["Action"].lower()
+            if act not in ("keep", "create", "rename"):
+                e.append(f"V8 milestone: action {m['Action']!r} for {m['Title']!r}")
+            if m["State"].lower() not in ("open", "closed"):
+                e.append(f"V8 milestone: {m['Title']!r} State must be open or closed")
+            if m["Due"] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["Due"]):
+                e.append(f"V8 milestone: {m['Title']!r} Due must be YYYY-MM-DD")
+            if act == "rename" and not m["New title"]:
+                e.append(f"V8 milestone: rename of {m['Title']!r} needs a New title")
+            if act in ("keep", "rename") and m["Title"] not in ms_titles and m["New title"] not in ms_titles:
+                e.append(f"V8 milestone: {m['Title']!r} does not exist on GitHub (use create)")
+            listed |= {m["Title"], m["New title"]}
+            final = m["New title"] if act == "rename" and m["New title"] else m["Title"]
+            if final.lower().startswith("phase") or final in [x["Title"] for x in self.plan["epics"]]:
+                w.append(f"W3 milestone {final!r} is named like a phase or an epic; name it by value delivered")
+        for t in ms_titles - listed:
+            e.append(f"V8 milestone: {t!r} on GitHub has no row in Milestones")
+        opened = [t for t, m in self.final_ms.items() if m["State"].lower() == "open"]
+        if len(opened) > 3:
+            e.append(f"V9 horizon: {len(opened)} milestones would be open: {', '.join(opened)}")
+        # labels
+        scheme = {k.lower() for k in scheme_labels(self.slugs, self.areas)}
+        extra = {x.lower() for x in self.extra}
+        listed_labels = {}
+        for r in self.plan["labels"]:
+            act, name = r["Action"].lower(), r["Label"]
+            listed_labels[name.lower()] = act
+            if act not in ("rename", "delete", "keep"):
+                e.append(f"V10 labels: action {r['Action']!r} for {name!r}")
+            if act == "keep" and name.lower() not in extra:
+                e.append(f"V10 labels: keep {name!r} needs it in Extra labels")
+            if act in ("rename", "delete") and name.lower() in scheme:
+                e.append(f"V10 labels: {name!r} is a scheme label; it cannot be renamed or deleted")
+            if act == "rename" and (r["New name"] or "").lower() not in scheme | extra:
+                e.append(f"V10 labels: rename {name!r} must target a scheme or Extra label, not {r['New name']!r}")
+        for x in self.state["labels"]:
+            low = x["name"].lower()
+            if low not in scheme and low not in extra and low not in listed_labels and not low.startswith("phase:"):
+                e.append(f"V10 labels: {x['name']!r} is neither a scheme label nor in the Labels table")
+        # issues
+        deps: dict[int, list[int]] = {}
+        ids: dict[str, list[int]] = {}
+        old_ids = set(self.old_roadmap)
+        for n, r in self.rows.items():
+            issue = self.by_number.get(n)
+            if not issue:
+                continue
+            act = r["Action"].lower()
+            ref = f"#{n}"
+            if act not in ISSUE_ACTIONS:
+                e.append(f"V4 action: {ref} action {r['Action']!r}")
+                continue
+            if act == "later" and issue["state"] != "OPEN":
+                e.append(f"V4 action: {ref} is closed; later is for open issues")
+            if act == "completed" and issue["state"] != "CLOSED":
+                e.append(f"V4 action: {ref} is open; completed is for closed issues")
+            if act in WORK_ACTIONS:
+                for col in ("Epic", "Type", "Risk", "Size"):
+                    if not r[col] or r[col] == "-":
+                        e.append(f"V5 required: {ref} ({act}) needs {col}")
+                if act in ("keep", "completed") and (not r["Milestone"] or r["Milestone"] == "-"):
+                    e.append(f"V5 required: {ref} ({act}) needs a Milestone")
+                if act == "later" and r["Milestone"] not in ("", "-"):
+                    e.append(f"V5 required: {ref} is later; its Milestone is -")
+                if r["Type"] and r["Type"].removeprefix("type:") not in TYPES:
+                    e.append(f"V6 values: {ref} Type {r['Type']!r}")
+                if r["Risk"] and r["Risk"] not in RISKS:
+                    e.append(f"V6 values: {ref} Risk {r['Risk']!r}")
+                if r["Size"] and r["Size"] not in SIZES:
+                    e.append(f"V6 values: {ref} Size {r['Size']!r}")
+                his = split_list(r["Hi"])
+                if (r["Risk"] == "Hi") != bool(his):
+                    e.append(f"V6 values: {ref} Hi areas are given exactly when Risk is Hi")
+                for a in his:
+                    if a not in self.areas:
+                        e.append(f"V6 values: {ref} Hi area {a!r} is not in the header")
+                if r["Epic"] and r["Epic"] != "-" and r["Epic"] not in self.slugs:
+                    e.append(f"V7 epic: {ref} Epic {r['Epic']!r} is not in the Epics table")
+                if r["Milestone"] and r["Milestone"] != "-":
+                    m = self.final_ms.get(r["Milestone"])
+                    if not m:
+                        e.append(f"V8 milestone: {ref} Milestone {r['Milestone']!r} is not in the Milestones table")
+                    elif issue["state"] == "OPEN" and m["State"].lower() == "closed":
+                        e.append(f"V8 milestone: open {ref} is in closed milestone {r['Milestone']!r}")
+                if (act == "keep" and issue["state"] == "CLOSED" and issue["reason"] != "NOT_PLANNED"
+                        and not issue["linked_pr"] and issue["closer"] not in ("PullRequest", "Commit")
+                        and not any(re.search(r"\bCompleted in [0-9a-f]{7,40}\b", c) for c in issue["comments"])):
+                    e.append(f"V11 closed without PR: {ref} has no linked PR or closing commit; use completed or flag")
+                cur_epic = [x[5:] for x in issue["labels"] if x.startswith("epic:")]
+                if cur_epic and r["Epic"] not in cur_epic and not r["Comment"]:
+                    e.append(f"V13 comments: {ref} moves from epic {cur_epic[0]} to {r['Epic']}; say why in Comment")
+                body = (r["Body"] or "").strip()
+                needs_body = issue["state"] == "OPEN" and act != "completed" and not (
+                    HEADING_SCOPE.search(issue["body"]) and HEADING_ACCEPTANCE.search(issue["body"]))
+                if needs_body and body.lower() in ("", "roadmap"):
+                    rec = self.old_roadmap.get(self.legacy_id(issue) or "")
+                    if not rec or not (rec.get("acceptance") or "").strip(" —-"):
+                        e.append(f"V15 bodies: {ref} has no Scope or Acceptance in {OLD_ROADMAP}; give a Body file or flag it")
+                elif needs_body and body.lower() != "keep":
+                    f = self.body_path(body)
+                    text = f.read_text(encoding="utf-8") if f and f.is_file() else ""
+                    if not (HEADING_SCOPE.search(text) and HEADING_ACCEPTANCE.search(text)):
+                        e.append(f"V15 bodies: {ref} Body file {body!r} is missing or lacks ## Scope and ## Acceptance")
+            if act == "completed":
+                sha = r["Commit"].strip()
+                if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+                    e.append(f"V12 links: {ref} Commit must be 7-40 hex digits")
+                elif not self.commit_exists(sha):
+                    e.append(f"V12 links: {ref} commit {sha} is not in this checkout")
+            if act == "merge":
+                into = issue_ref(r["Into"])
+                target = self.rows.get(into) if into else None
+                if not target or target["Action"].lower() not in WORK_ACTIONS:
+                    e.append(f"V12 links: {ref} merges into {r['Into'] or '(blank)'}, which must be a keep, later or completed row")
+            if act in ("merge", "not-planned", "flag") and not r["Comment"]:
+                e.append(f"V13 comments: {ref} ({act}) needs a Comment")
+            for b in refs(r["Blocked by"]):
+                if b is None or b not in self.by_number:
+                    e.append(f"V12 links: {ref} Blocked by names a missing issue")
+                elif b == n:
+                    e.append(f"V12 links: {ref} is blocked by itself")
+                else:
+                    deps.setdefault(n, []).append(b)
+            if act not in ("merge", "not-planned"):
+                old = self.legacy_id(issue)
+                if old and not old.startswith(f"{self.prefix}-"):
+                    ids.setdefault(old, []).append(n)
+                    if old not in old_ids:
+                        w.append(f"W4 #{n} title starts with {old!r}, which is not in {OLD_ROADMAP}: migrate drops it "
+                                 "as a legacy ID; if it is a word, give the issue a Title that keeps it")
+        for iid, nums in ids.items():
+            if len(nums) > 1:
+                e.append(f"V14 IDs: legacy ID {iid} is on {', '.join(f'#{x}' for x in nums)}: merge one into the other, "
+                         "mark it not-planned or flag it")
+        # cycles in Blocked by
+        visiting, done = set(), set()
+
+        def visit(n, path):
+            if n in visiting:
+                e.append(f"V12 links: Blocked by has a cycle: {' -> '.join(f'#{x}' for x in path + [n])}")
+                return
+            if n in done:
+                return
+            visiting.add(n)
+            for b in deps.get(n, []):
+                visit(b, path + [n])
+            visiting.discard(n)
+            done.add(n)
+        for n in list(deps):
+            visit(n, [])
+        # warnings
+        for slug in self.slugs:
+            members = [r for r in self.rows.values() if r["Epic"] == slug]
+            opened_members = [r for r in members if self.by_number.get(issue_ref(r["Issue"]), {}).get("state") == "OPEN"]
+            if len(members) < 2 or len(opened_members) > 20:
+                w.append(f"W1 epic {slug} has {len(members)} issues ({len(opened_members)} open)")
+        if self.block:
+            for key, mine in (("prefix", self.prefix), ("hi_areas", self.areas), ("extra_labels", self.extra)):
+                theirs = self.block.get(key)
+                if theirs and theirs != mine:
+                    w.append(f"W2 AGENTS.md block {key} is {theirs}, the file says {mine}")
+
+    # -- the writes, by stage; each op is (description, callable or None while it waits on an earlier stage)
+
+    def stage1(self) -> list:
+        ops = []
+        have = self.label_names()
+        scheme = scheme_labels(self.slugs, self.areas)
+        renamed = set()
+        for r in self.plan["labels"]:
+            if r["Action"].lower() != "rename":
+                continue
+            old, new = r["Label"], r["New name"]
+            if old.lower() in have and new.lower() not in have and new.lower() not in renamed:
+                renamed.add(new.lower())
+                fields = [("new_name", new)] + ([("color", scheme[new][0]), ("description", scheme[new][1])]
+                                               if new in scheme else [])
+                ops.append((f"rename label {old} -> {new}",
+                            lambda old=old, fields=fields: gh_write(self.repo, "PATCH", f"labels/{qlabel(old)}", fields)))
+        for name, (color, desc) in scheme.items():
+            cur = have.get(name.lower())
+            if cur is None:
+                if name.lower() in renamed:
+                    continue
+                ops.append((f"create label {name}", lambda name=name, color=color, desc=desc: gh_write(
+                    self.repo, "POST", "labels", [("name", name), ("color", color), ("description", desc)])))
+            elif cur["color"] != color or cur["description"] != desc:
+                ops.append((f"set colour and description of {cur['name']}", lambda cur=cur, color=color, desc=desc: gh_write(
+                    self.repo, "PATCH", f"labels/{qlabel(cur['name'])}", [("color", color), ("description", desc)])))
+        for m in self.plan["milestones"]:
+            act, title = m["Action"].lower(), m["Title"]
+            final = m["New title"] if act == "rename" and m["New title"] else title
+            cur = self.milestone(final) or (self.milestone(title) if act == "rename" else None)
+            fields = []
+            if m["Due"]:
+                fields.append(("due_on", f"{m['Due']}T00:00:00Z"))
+            if m["Value delivered"]:
+                fields.append(("description", m["Value delivered"]))
+            if cur is None and act == "create":
+                ops.append((f"create milestone {title} ({m['State'].lower()})", lambda title=title, m=m, fields=fields: gh_write(
+                    self.repo, "POST", "milestones", [("title", title), ("state", m["State"].lower())] + fields)))
+                continue
+            if cur is None:
+                continue
+            patch = []
+            if cur["title"] != final:
+                patch.append(("title", final))
+            if m["Due"] and cur.get("due") != m["Due"]:
+                patch.append(("due_on", f"{m['Due']}T00:00:00Z"))
+            if m["Value delivered"] and cur.get("description") != m["Value delivered"]:
+                patch.append(("description", m["Value delivered"]))
+            if patch:
+                ops.append((f"update milestone {cur['title']}: " + ", ".join(k for k, _ in patch),
+                            lambda cur=cur, patch=patch: gh_write(self.repo, "PATCH", f"milestones/{cur['number']}", patch)))
+        for ep in self.plan["epics"]:
+            if ep["Issue"].strip().lower() == "new" and self.epic_number(ep["Slug"]) is None:
+                ops.append((f"create epic issue \"{self.prefix}-<n>: {ep['Title']}\" (epic, epic:{ep['Slug']})",
+                            lambda ep=ep: self.create_epic(ep)))
+        return ops
+
+    def create_epic(self, ep: dict) -> None:
+        made = gh_write(self.repo, "POST", "issues", [("title", ep["Title"]), ("body", epic_body(self.repo, ep["Slug"], ep["Definition"])),
+                                                       ("labels[]", "epic"), ("labels[]", f"epic:{ep['Slug']}")])
+        n = made["number"]
+        gh_write(self.repo, "PATCH", f"issues/{n}", [("title", f"{self.prefix}-{n}: {ep['Title']}")])
+
+    def legacy_id(self, issue: dict) -> str | None:
+        """The issue's ID before the migration: in its title still, or in its `Formerly` comment once retitled."""
+        old = split_title(issue["title"], set(self.old_roadmap))[0]
+        if old and old != f"{self.prefix}-{issue['number']}":
+            return old
+        return former_id(issue)
+
+    def formerly_op(self, issue: dict, title: str):
+        """Before a retitle drops a legacy ID, a comment keeps it (and `start` finds the issue by it)."""
+        old = split_title(issue["title"], set(self.old_roadmap))[0]
+        if not old or old == title.split(":", 1)[0]:
+            return None
+        return self.comment_op(issue, "formerly", f"Formerly {old}: the ID before the epics migration "
+                                                  f"(`{OLD_ROADMAP}` keeps it).")
+
+    def comment_op(self, issue: dict, kind: str, text: str):
+        if has_marker(issue, kind):
+            return None
+        body = f"{text}\n\n{MARKER.format(kind=kind)}"
+        return (f"#{issue['number']}: comment \"{short(text, 70)}\"",
+                lambda: gh_write(self.repo, "POST", f"issues/{issue['number']}/comments", [("body", body)]))
+
+    def label_ops(self, issue: dict, want: set[str], strip: tuple) -> list:
+        ops = []
+        cur = set(issue["labels"])
+        drop = sorted(x for x in cur if (x.startswith(strip) or x == "epic") and x not in want)
+        add = sorted(want - cur)
+        for x in drop:
+            ops.append((f"#{issue['number']}: remove label {x}",
+                        lambda x=x: gh_write(self.repo, "DELETE", f"issues/{issue['number']}/labels/{qlabel(x)}")))
+        if add:
+            ops.append((f"#{issue['number']}: add labels {', '.join(add)}",
+                        lambda add=add: gh_write(self.repo, "POST", f"issues/{issue['number']}/labels", [("labels[]", x) for x in add])))
+        return ops
+
+    def stage2(self) -> list:
+        ops = []
+        n_of = {i["number"]: i for i in self.state["issues"]}
+        for ep in self.plan["epics"]:
+            num = self.epic_number(ep["Slug"])
+            issue = n_of.get(num) if num else None
+            if not issue:
+                ops.append((f"epic {ep['Slug']}: set up once it exists", None))
+                continue
+            ops += self.label_ops(issue, {"epic", f"epic:{ep['Slug']}"}, ("risk:", "size:", "type:", "epic:", "hi:"))
+            title = desired_title(issue, ep["Title"], self.prefix, set(self.old_roadmap))
+            op = self.formerly_op(issue, title)
+            ops += [op] if op else []
+            patch = [("title", title)] if issue["title"] != title else []
+            doc = EPIC_DOC.format(slug=ep["Slug"])
+            if doc not in issue["body"]:
+                patch.append(("body", epic_body(self.repo, ep["Slug"], ep["Definition"]) + ("\n\n" + issue["body"] if issue["body"] else "")))
+            raw = [("milestone", "null")] if issue["milestone"] else []
+            if patch or raw:
+                ops.append((f"#{num}: epic " + ", ".join([k for k, _ in patch] + (["no milestone"] if raw else [])),
+                            lambda num=num, patch=patch, raw=raw: gh_write(self.repo, "PATCH", f"issues/{num}", patch, raw)))
+        for n, r in sorted(self.rows.items()):
+            issue = n_of.get(n)
+            if not issue:
+                continue
+            act = r["Action"].lower()
+            if act in WORK_ACTIONS:
+                want = {f"epic:{r['Epic']}", f"type:{r['Type'].removeprefix('type:')}", f"risk:{r['Risk']}",
+                        f"size:{r['Size']}"} | {f"hi:{a}" for a in split_list(r["Hi"])}
+                ops += self.label_ops(issue, want, RATING_PREFIXES)
+                patch, raw = [], []
+                title = desired_title(issue, r["Title"], self.prefix, set(self.old_roadmap))
+                op = self.formerly_op(issue, title)
+                ops += [op] if op else []
+                if issue["title"] != title:
+                    patch.append(("title", title))
+                if act == "later":
+                    if issue["milestone"]:
+                        raw.append(("milestone", "null"))
+                else:
+                    ms = self.milestone(r["Milestone"])
+                    if ms is None:
+                        ops.append((f"#{n}: milestone {r['Milestone']} once it exists", None))
+                    elif issue["milestone_number"] != ms["number"]:
+                        raw.append(("milestone", ms["number"]))
+                body = self.new_body(issue, r)
+                if body is not None:
+                    patch.append(("body", body))
+                if patch or raw:
+                    ops.append((f"#{n}: set " + ", ".join([k for k, _ in patch] + [k for k, _ in raw]),
+                                lambda n=n, patch=patch, raw=raw: gh_write(self.repo, "PATCH", f"issues/{n}", patch, raw)))
+                epic = self.epic_number(r["Epic"])
+                if epic is None:
+                    ops.append((f"#{n}: parent epic {r['Epic']} once it exists", None))
+                elif issue["parent"] != epic:
+                    ops.append((f"#{n}: parent -> epic #{epic} ({r['Epic']})", lambda epic=epic, issue=issue: set_parent(self.repo, epic, issue)))
+                blockers = [b for b in refs(r["Blocked by"]) if b and b not in issue["blocked_by"]]
+                if blockers:
+                    ops.append((f"#{n}: blocked by {', '.join(f'#{b}' for b in blockers)}",
+                                lambda issue=issue, blockers=blockers: add_blocked_by(self.repo, issue, blockers, self.by_number, report=lambda s: None)))
+                if r["Comment"]:
+                    op = self.comment_op(issue, "comment", r["Comment"])
+                    ops += [op] if op else []
+                if act == "completed":
+                    op = self.comment_op(issue, "completed", f"Completed in {r['Commit'].strip()}")
+                    ops += [op] if op else []
+            elif act == "merge":
+                into = issue_ref(r["Into"])
+                op = self.comment_op(issue, "merge", f"Merged into #{into}: {r['Comment']}")
+                ops += [op] if op else []
+                target = n_of.get(into)
+                if target:
+                    op = self.comment_op(target, f"absorbs-{n}", f"Absorbs #{n}.")
+                    ops += [op] if op else []
+            elif act == "not-planned":
+                op = self.comment_op(issue, "not-planned", f"Not planned: {r['Comment']}")
+                ops += [op] if op else []
+            elif act == "flag" and "needs:filipe" not in issue["labels"]:
+                ops.append((f"#{n}: add label needs:filipe", lambda n=n: gh_write(
+                    self.repo, "POST", f"issues/{n}/labels", [("labels[]", "needs:filipe")])))
+        return ops
+
+    def new_body(self, issue: dict, r: dict) -> str | None:
+        """The issue body with Scope and Acceptance, or None when it keeps its body (Q5)."""
+        choice = (r["Body"] or "").strip()
+        if issue["state"] != "OPEN" or r["Action"].lower() == "completed" or choice.lower() == "keep":
+            return None
+        if HEADING_SCOPE.search(issue["body"]) and HEADING_ACCEPTANCE.search(issue["body"]):
+            return None
+        if choice.lower() in ("", "roadmap"):
+            rec = self.old_roadmap.get(self.legacy_id(issue) or "") or {}
+            acceptance = (rec.get("acceptance") or "").strip()
+            scope = (rec.get("scope") or "").strip()
+            if not acceptance:
+                return None
+            head = f"## Scope\n\n{scope if scope and scope != acceptance else rec.get('title') or issue['title']}\n\n## Acceptance\n\n{acceptance}"
+        else:
+            f = self.body_path(choice)
+            head = f.read_text(encoding="utf-8").strip() if f and f.is_file() else ""
+            if not head:
+                return None
+        return head + "\n\n## Notes\n\n" + (issue["body"].strip() or f"Scope moved from `{OLD_ROADMAP}` at the epics migration.")
+
+    def stage3(self) -> list:
+        ops = []
+        have = self.label_names()
+        for r in self.plan["labels"]:
+            act, old, new = r["Action"].lower(), r["Label"], r["New name"]
+            if act == "rename" and old.lower() in have and new.lower() in have:
+                carrying = [i for i in self.state["issues"] if old.lower() in [x.lower() for x in i["labels"]]
+                            and new.lower() not in [x.lower() for x in i["labels"]]]
+                for i in carrying:
+                    ops.append((f"#{i['number']}: add label {new} (replaces {old})", lambda i=i, new=new: gh_write(
+                        self.repo, "POST", f"issues/{i['number']}/labels", [("labels[]", new)])))
+                real = have[old.lower()]["name"]
+                ops.append((f"delete label {real} (renamed onto existing {new})",
+                            lambda real=real: gh_write(self.repo, "DELETE", f"labels/{qlabel(real)}")))
+            elif act == "delete" and old.lower() in have:
+                real = have[old.lower()]["name"]
+                ops.append((f"delete label {real}", lambda real=real: gh_write(self.repo, "DELETE", f"labels/{qlabel(real)}")))
+        for x in self.state["labels"]:
+            if x["name"].lower().startswith("phase:"):
+                ops.append((f"delete label {x['name']}", lambda x=x: gh_write(self.repo, "DELETE", f"labels/{qlabel(x['name'])}")))
+        return ops
+
+    def owner_commands(self) -> list[str]:
+        out = []
+        for n, r in sorted(self.rows.items()):
+            issue = self.by_number.get(n)
+            if not issue or r["Action"].lower() not in ("merge", "not-planned"):
+                continue
+            if issue["state"] == "OPEN":
+                out.append(f"gh issue close {n} -R {self.repo} --reason \"not planned\"")
+            elif issue["reason"] != "NOT_PLANNED":
+                out.append(f"gh api -X PATCH repos/{self.repo}/issues/{n} -f state=closed -f state_reason=not_planned")
+        for m in self.plan["milestones"]:
+            act = m["Action"].lower()
+            final = m["New title"] if act == "rename" and m["New title"] else m["Title"]
+            cur = self.milestone(final) or self.milestone(m["Title"])
+            if cur and act != "create" and cur["state"].lower() != m["State"].lower():
+                out.append(f"gh api -X PATCH repos/{self.repo}/milestones/{cur['number']} -f state={m['State'].lower()}"
+                           f"  # {final}")
+        return out
+
+
+def cmd_migrate(args) -> None:
+    """Apply a reviewed proposal file (claude/frameworks/epics-migration.md): a dry run until --yes."""
+    con = connect()
+    project, info = here(con, args.project)
+    if not info:
+        die("run inside the project's checkout", 2)
+    repo, top = info[1], Path(info[2])
+    path = Path(args.plan)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if not path.is_file():
+        die(f"{args.plan}: no such file", 2)
+    plan, errors = parse_plan(path.read_text(encoding="utf-8"))
+    block = read_block(top)
+    state = fetch_repo_state(repo)
+    mig = Migration(plan, state, repo, top, block)
+    mig.errors[:0] = errors
+    if not errors:
+        mig.validate()
+    for w in mig.warnings:
+        print(f"warning: {w}")
+    if mig.errors:
+        print(f"{len(mig.errors)} errors; nothing was written:\n" + "\n".join(f"  {x}" for x in mig.errors))
+        sys.exit(1)
+    stages = (mig.stage1(), mig.stage2(), mig.stage3())
+    total = sum(len(s) for s in stages)
+    owner = mig.owner_commands()
+    if not args.yes:
+        for name, ops in zip(("labels, milestones and new epics", "issues", "labels to delete"), stages):
+            if ops:
+                print(f"{name}:\n" + "\n".join(f"  {d}" for d, _ in ops))
+        if owner:
+            print("for Filipe to run (migrate closes nothing):\n" + "\n".join(f"  {c}" for c in owner))
+        print(f"{repo}: {plural(total, 'change')} to make, {len(mig.warnings)} warnings, 0 errors"
+              + ("; run again with --yes to apply" if total else "; nothing to do"))
+        return
+    made = 0
+    for stage in (1, 2, 3):
+        if stage > 1:  # later stages see what the earlier ones made (new epics, milestones, renamed labels)
+            mig = Migration(plan, fetch_repo_state(repo), repo, top, mig.block)
+        ops = (mig.stage1, mig.stage2, mig.stage3)[stage - 1]()
+        for desc, fn in ops:
+            if fn is None:
+                warn(f"skipped: {desc}")
+                continue
+            try:
+                fn()
+            except GhError as err:
+                print(f"failed: {desc}: {err}\n{plural(made, 'change')} made; fix the cause and run again "
+                      "(a re-run makes only what is still missing)")
+                sys.exit(1)
+            made += 1
+            print(f"  {desc}")
+    print(f"{repo}: {plural(made, 'change')} made")
+    if owner:
+        print("for Filipe to run (migrate closes nothing):\n" + "\n".join(f"  {c}" for c in owner))
+    print("run the dry run again: it must report nothing to do")
+
+
+# ---------------------------------------------------------------- dump and restore (local only)
+
+def refuse_git_path(path: Path) -> None:
+    """A dump never sits in a git work tree, where a commit could take it off the machine."""
+    probe = path if path.is_dir() else path.parent
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    if git(probe, "rev-parse", "--show-toplevel"):
+        die(f"{path} is inside a git work tree; keep the dump outside every repository "
+            "(an external disk or a private sync folder)", 2)
+
+
+def export_db(con, out: Path, force: bool) -> None:
+    refuse_git_path(out)
+    if out == db_path().expanduser().resolve():
+        die(f"{out} is the live ledger; write the dump elsewhere", 2)
+    if out.exists() and not force:
+        die(f"{out} exists; pass --force to overwrite it", 2)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_name(out.name + ".part")
+    with closing_sqlite(part) as dst:
+        con.backup(dst)
+    os.replace(part, out)
+    n = con.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
+    print(f"wrote the whole ledger ({plural(n, 'change')}, schema {SCHEMA_VERSION}) to {out}; nothing was uploaded")
+
+
+@contextlib.contextmanager
+def closing_sqlite(path: Path, uri: bool = False):
+    con = sqlite3.connect(str(path), uri=uri)
+    try:
+        yield con
+    finally:
+        con.close()
+
+
+def cmd_import(args) -> None:
+    """Restore a dump that `export --format db` wrote: into an empty ledger, or with --replace after keeping
+    the current file as a .bak copy beside it."""
+    src_path = Path(args.path).expanduser().resolve()
+    refuse_git_path(src_path)
+    if not src_path.is_file():
+        die(f"{src_path}: no such file", 2)
+    with closing_sqlite(Path(src_path.as_uri() + "?mode=ro"), uri=True) as src:
+        try:
+            version = src.execute("PRAGMA user_version").fetchone()[0]
+            count = src.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
+        except sqlite3.DatabaseError:
+            die(f"{src_path} is not a change-ledger dump", 2)
+        if version > SCHEMA_VERSION:
+            die(f"{src_path} uses schema {version}; this change-ledger knows {SCHEMA_VERSION}. Pull agent-config.")
+        live = db_path()
+        live.parent.mkdir(parents=True, exist_ok=True)
+        if live.exists():
+            with closing_sqlite(live) as cur:
+                try:
+                    have = cur.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
+                    what = plural(have, "change")
+                except sqlite3.OperationalError as err:
+                    if "locked" in str(err) or "busy" in str(err):
+                        die(f"{live} is in use by another change-ledger: try again when it finishes")
+                    have, what = (0, "") if live.stat().st_size == 0 else (-1, "an unreadable database")
+                except sqlite3.DatabaseError:  # unreadable: the usual reason to restore, and still kept
+                    have, what = -1, "an unreadable database"
+                if have and not args.replace:
+                    die(f"{live} already holds {what}; pass --replace to swap it for the dump "
+                        "(the current file is kept as a .bak copy)", 2)
+                if have:
+                    bak = live.with_name(f"{live.name}.bak-{now_utc().strftime('%Y%m%dT%H%M%SZ')}")
+                    if have < 0:  # SQLite cannot read it, so keep its bytes
+                        import shutil
+                        for suffix in ("", "-wal", "-shm"):  # the WAL may hold transactions not yet in the file
+                            if Path(f"{live}{suffix}").exists():
+                                shutil.copy2(f"{live}{suffix}", f"{bak}{suffix}")
+                    else:
+                        with closing_sqlite(bak) as dst:
+                            cur.backup(dst)
+                    print(f"kept the current ledger as {bak}")
+            if have < 0:  # its bytes are in the .bak copy; SQLite cannot write over it
+                for path in (live, Path(f"{live}-wal"), Path(f"{live}-shm")):
+                    path.unlink(missing_ok=True)
+        with closing_sqlite(live) as dst:
+            src.backup(dst)
+    connect()  # brings an older dump up to this schema
+    print(f"imported {plural(count, 'change')} from {src_path} into {live}")
 
 
 # ---------------------------------------------------------------- sync
@@ -2111,7 +3501,25 @@ def cmd_start(args) -> None:
         print(f"PR text: {notes} (one line under \"{NOTES_HEADING}\" for each question, plan answer, "
               "review verdict and feedback round, written when it happens)")
     if issue and norm_issue(issue) and not args.no_sync:  # one roadmap issue, not a phase (P2)
-        print(github_issue_line(project["repo"], issue))
+        block = read_block(info[2]) if info else project_block(con, project["name"]) or {"framework": "none"}
+        print(f"Framework: {block['framework']}" + (" (no Framework line in the Agent workflow block)"
+                                                     if not block.get("framework_raw") else
+                                                     f" (unknown value {block['framework_raw']!r}: read as none; "
+                                                     "fix the line)" if block.get("framework_invalid") else ""))
+        if block["framework"] == "phases":
+            print(github_issue_line(project["repo"], issue))
+        elif block["framework"] == "epics":
+            try:
+                found = issue_for_id(project["repo"], issue, block)
+            except GhError as err:
+                found = None
+                print(f"GitHub issue: lookup failed ({err})")
+            else:
+                if found is None:
+                    print(f"GitHub issue: none for {issue}; under epics an issue exists before its work starts "
+                          "(change-ledger issues --new … --yes)")
+                else:
+                    print("\n".join(epic_lines(found)[0]))
     print(brief_text(con, project["name"]))
 
 
@@ -2253,9 +3661,17 @@ def require_issue_link(con, row, args, text: str | None, origin: str | None) -> 
         print(f"issue link not checked for {iid}: {args.no_issue_link.strip()}")
         return
     escape = f"or pass --no-issue-link \"<why>\" for a PR that deliberately links no issue"
+    block = project_block(con, row["project"], offline=args.no_sync)
+    if block and block["framework"] == "none":  # no issue rules in this project
+        return
     if args.no_sync:
         die(f"cannot confirm the GitHub issue for {iid} under --no-sync: run finish without it, {escape}")
     repo = con.execute("SELECT repo FROM projects WHERE name = ?", (row["project"],)).fetchone()["repo"]
+    if block is None:
+        die(f"cannot read the project's Agent workflow block for {iid}: run finish in its checkout, {escape}")
+    if block["framework"] == "epics":
+        require_epic_links(repo, iid, block, text, origin, escape)
+        return
     try:
         found = find_issue(repo, iid)
     except GhError as err:
@@ -2263,6 +3679,32 @@ def require_issue_link(con, row, args, text: str | None, origin: str | None) -> 
     if found and not re.search(LINKING.format(n=found["number"]), text or "", re.I):
         die(f"{origin or 'the PR text'} has no \"Closes #{found['number']}\" for {iid}: add it so the merge "
             f"closes the issue (\"Refs #{found['number']}\" when the PR does not finish it), {escape}; "
+            "nothing was recorded")
+
+
+def require_epic_links(repo: str, iid: str, block: dict, text: str | None, origin: str | None, escape: str) -> None:
+    """Under epics the PR closes its issue and names its epic: "Part of #E", or "Closes #E" when the issue is
+    the epic's last open sub-issue (that PR closes the epic too)."""
+    try:
+        found = issue_for_id(repo, iid, block)
+    except GhError as err:
+        die(f"GitHub issue for {iid}: lookup failed ({err}): run finish again, {escape}")
+    if found is None:
+        return
+    where, n = origin or "the PR text", found["number"]
+    closes = re.search(CLOSING.format(n=n), text or "", re.I)
+    if not re.search(LINKING.format(n=n), text or "", re.I):
+        die(f"{where} has no \"Closes #{n}\" for {iid}: add it so the merge closes the issue (\"Refs #{n}\" when "
+            f"the PR does not finish it), {escape}; nothing was recorded")
+    _, epic, last = epic_lines(found)
+    if not epic:
+        return
+    closes_epic = re.search(CLOSING.format(n=epic), text or "", re.I)
+    if last and closes and not closes_epic:
+        die(f"{where}: #{n} is the last open sub-issue of epic #{epic}, so the PR says \"Closes #{epic}\" as well; "
+            f"{escape}; nothing was recorded")
+    if not (closes_epic or re.search(PART_OF.format(n=epic), text or "", re.I)):
+        die(f"{where} has no \"Part of #{epic}\" for {iid}'s epic: add it so the PR shows on the epic, {escape}; "
             "nothing was recorded")
 
 
@@ -2767,6 +4209,11 @@ def write_export(con, rows: list[dict], args, out) -> None:
 
 def cmd_export(args) -> None:
     con = connect()
+    if args.format == "db":
+        if not args.out:
+            die("--format db needs --out <path> outside every git repository", 2)
+        export_db(con, Path(args.out).expanduser().resolve(), args.force)
+        return
     rows = load_rows(con, args.project, parse_since(args.since))
     if not args.out:
         write_export(con, rows, args, sys.stdout)
@@ -2934,10 +4381,37 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--write", action="store_true", help="update the roadmap file in the working tree")
 
     p = add("issues", cmd_issues, "the checkout's roadmap against the repo's GitHub issues (titled \"<ID>: <title>\"): "
-            "a read-only drift report; --create makes the missing ones (a dry run until --yes)")
+            "a read-only drift report (phases, or the epics checks D1-D15); --create (phases) or --new, "
+            "--new-epic, --move (epics) write, each a dry run until --yes")
     p.add_argument("ids", nargs="*", metavar="ID", help="with --create: only these roadmap IDs")
-    p.add_argument("--create", action="store_true", help="list the issues to create for rows not done and without one")
-    p.add_argument("--yes", action="store_true", help="with --create: create them (labels phase, risk, size)")
+    p.add_argument("--create", action="store_true", help="phases: list the issues to create for rows not done and without one")
+    p.add_argument("--yes", action="store_true", help="with --create, --new, --new-epic or --move: make the change")
+    p.add_argument("--new", metavar="TITLE", help="epics: a new issue (needs --epic, --type, --risk, --size, --body-file)")
+    p.add_argument("--new-epic", metavar="SLUG", help="epics: a new epic issue (needs --title and --definition)")
+    p.add_argument("--move", type=int, metavar="N", help="epics: move issue N to --epic, saying --why")
+    p.add_argument("--epic", help="epic slug")
+    p.add_argument("--type", help=", ".join(TYPES))
+    p.add_argument("--risk")
+    p.add_argument("--size")
+    p.add_argument("--hi", help="Hi areas, comma-separated (with --risk Hi)")
+    p.add_argument("--milestone", help="an open milestone; none for later work")
+    p.add_argument("--blocked-by", help="issue numbers, comma-separated")
+    p.add_argument("--body-file", help="the issue body, with ## Scope and ## Acceptance")
+    p.add_argument("--title", help="with --new-epic: the epic's title")
+    p.add_argument("--definition", help="with --new-epic: one sentence")
+    p.add_argument("--why", help="with --move: the comment saying why")
+    p.add_argument("--project")
+
+    p = add("migrate", cmd_migrate, "epics: apply a reviewed migration proposal (claude/frameworks/epics-migration.md) "
+            "to the checkout's GitHub repo; a dry run until --yes; never closes an issue or a milestone")
+    p.add_argument("--plan", required=True, help="the proposal file, e.g. docs/history/epics-migration.md")
+    p.add_argument("--yes", action="store_true", help="make the changes the dry run lists")
+    p.add_argument("--project")
+
+    p = add("milestone", cmd_milestone, "epics: a milestone's open and closed issues, a release-notes draft and the "
+            "milestone-close checklist")
+    p.add_argument("title", nargs="?", help="milestone title (default: the current change's issue's milestone)")
+    p.add_argument("--id", type=int, help="change id (default: the current change)")
     p.add_argument("--project")
 
     p = add("list", cmd_list, "table of recent changes")
@@ -2960,11 +4434,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="output file (default: report.html next to the database)")
     p.add_argument("--sync", action="store_true", help="sync every project first")
 
-    p = add("export", cmd_export, "changes as CSV, or everything as JSON")
-    p.add_argument("--format", choices=("csv", "json"), default="csv")
+    p = add("export", cmd_export, "changes as CSV, everything as JSON, or the whole database (--format db) "
+            "to a local path outside every git repository")
+    p.add_argument("--format", choices=("csv", "json", "db"), default="csv")
+    p.add_argument("--force", action="store_true", help="with --format db: overwrite an existing file")
     p.add_argument("--project")
     p.add_argument("--since")
     p.add_argument("--out", help="file to write (default: stdout)")
+
+    p = add("import", cmd_import, "restore a dump written by `export --format db` (local paths only)")
+    p.add_argument("path", help="the dump file")
+    p.add_argument("--replace", action="store_true", help="swap a ledger that has changes for the dump; "
+                   "the current file is kept as a .bak copy beside it")
     return parser
 
 

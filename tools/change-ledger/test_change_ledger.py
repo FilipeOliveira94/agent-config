@@ -37,7 +37,7 @@ ROADMAP = """# Roadmap
 | Expected/Seen Size | Sm/Lg |
 """
 
-AGENTS = "## Agent workflow\n\n- **Profile:** reviewed\n- **Language:** English\n"
+AGENTS = "## Agent workflow\n\n- **Profile:** reviewed\n- **Language:** English\n- **Framework:** phases\n"
 
 
 def ts(delta_hours: float) -> str:
@@ -336,7 +336,9 @@ class Parsing(unittest.TestCase):
         self.assertEqual(after_open(converted), 1)
 
 
-class Flow(unittest.TestCase):
+class FlowBase(unittest.TestCase):
+    """A temporary checkout of acme/demo, a temporary ledger and a fake gh; no tests of its own."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -390,6 +392,8 @@ class Flow(unittest.TestCase):
     def kinds(self, cid=1):
         return [r["kind"] for r in self.query("SELECT kind FROM events WHERE change_id = ? ORDER BY id", (cid,))]
 
+
+class Flow(FlowBase):
     def test_issue_cycle_from_start_to_merge(self):
         out = self.run_cli("start", "--issue", "p1-03", "--title", "Account signup", "--kind", "feat",
                            "--risk", "med", "--size", "Md", "--model", "claude-opus-5-5")
@@ -1188,6 +1192,606 @@ class Flow(unittest.TestCase):
         payload = html.split('<script id="ledger-data" type="application/json">', 1)[1].split("</script>", 1)[0]
         self.assertNotIn("<", payload)
         self.assertEqual(json.loads(payload)["changes"][0]["title"], "</script><b>x</b> & more")
+
+
+# ---------------------------------------------------------------- epics framework
+
+EPICS_AGENTS = ("## Agent workflow\n\n- **Profile:** reviewed\n- **Framework:** epics\n- **ID prefix:** DEM\n"
+                "- **Hi areas:** deploy\n- **Extra labels:** dependencies\n")
+
+
+class EpicsGh(FakeGh):
+    """FakeGh plus a small GitHub: issues with labels, milestones, sub-issues, dependencies and comments,
+    answering the epics GraphQL queries and the REST writes `gh api -X` makes."""
+
+    def __init__(self):
+        super().__init__()
+        self.files["AGENTS.md"] = EPICS_AGENTS
+        self.gl = {}  # label name -> {"color", "description"}
+        self.ms = {}  # milestone number -> {"title", "state", "due", "description"}
+        self.gi = {}  # issue number -> record
+        self.fail_deps = self.fail_subs = False
+
+    def label(self, name, color="ededed", description=""):
+        self.gl[name] = {"color": color, "description": description}
+
+    def milestone(self, title, state="OPEN"):
+        n = max(self.ms, default=0) + 1
+        self.ms[n] = {"title": title, "state": state, "due": None, "description": ""}
+        return n
+
+    def add(self, number, title, state="OPEN", reason=None, labels=(), body="", milestone=None, parent=None,
+            linked_pr=False, closer=None, comments=()):
+        self.gi[number] = {"number": number, "title": title, "state": state,
+                           "reason": reason or ("COMPLETED" if state == "CLOSED" else None), "labels": list(labels),
+                           "body": body, "milestone": milestone, "parent": parent, "blocked": [], "linked_pr": linked_pr,
+                           "closer": closer, "comments": list(comments)}
+        for x in labels:
+            self.gl.setdefault(x, {"color": "ededed", "description": ""})
+
+    def node(self, i, rich=False):
+        m = self.ms.get(i["milestone"]) if i["milestone"] else None
+        p = self.gi.get(i["parent"]) if i["parent"] else None
+        subs = [x for x in self.gi.values() if x["parent"] == i["number"]]
+        out = {"id": f"I_{i['number']}", "databaseId": 1000 + i["number"], "number": i["number"], "title": i["title"],
+               "body": i["body"], "state": i["state"], "stateReason": i["reason"],
+               "labels": {"nodes": [{"name": x} for x in i["labels"]]},
+               "milestone": {"number": i["milestone"], "title": m["title"], "state": m["state"]} if m else None,
+               "parent": {"number": p["number"], "state": p["state"]} if p else None,
+               "subIssues": {"nodes": [{"number": x["number"], "state": x["state"]} for x in subs]},
+               "blockedBy": {"nodes": [{"number": b} for b in i["blocked"]]},
+               "linkedPrs": {"totalCount": 1 if i["linked_pr"] else 0},
+               "closedEvents": {"nodes": [{"closer": {"__typename": i["closer"]}}] if i["closer"] else []},
+               "comments": {"nodes": [{"body": c} for c in i["comments"]]}}
+        if rich and p:
+            psubs = [x for x in self.gi.values() if x["parent"] == p["number"]]
+            out["parent"] = {"number": p["number"], "title": p["title"], "state": p["state"],
+                             "subIssues": {"nodes": [{"number": x["number"], "state": x["state"]} for x in psubs]}}
+        if rich and m:
+            members = [x for x in self.gi.values() if x["milestone"] == i["milestone"]]
+            out["milestone"] = {"number": i["milestone"], "title": m["title"], "state": m["state"],
+                                "open": {"totalCount": 0, "nodes": [{"number": x["number"]} for x in members
+                                                                    if x["state"] == "OPEN"]},
+                                "closed": {"totalCount": sum(1 for x in members if x["state"] == "CLOSED")}}
+        return out
+
+    def by_db(self, db):
+        return self.gi[int(db) - 1000]
+
+    def __call__(self, args, timeout=120, retries=1):
+        if args[:2] == ["api", "graphql"]:
+            fields = dict(a.split("=", 1) for a in args[3::2])
+            query = fields["query"]
+            if "issues(first: 50" in query:
+                self.calls.append(args)
+                return json.dumps({"data": {"repository": {
+                    "issues": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                               "nodes": [self.node(i) for _, i in sorted(self.gi.items())]},
+                    "milestones": {"nodes": [{"number": n, "title": m["title"], "state": m["state"],
+                                              "dueOn": f"{m['due']}T00:00:00Z" if m["due"] else None,
+                                              "description": m["description"]} for n, m in self.ms.items()]},
+                    "labels": {"nodes": [{"name": k, **v} for k, v in self.gl.items()]}}}})
+            if "issue(number: $number)" in query:
+                self.calls.append(args)
+                i = self.gi.get(int(fields["number"]))
+                return json.dumps({"data": {"repository": {"issue": self.node(i, rich=True) if i else None}}})
+        if args[:2] == ["api", "-X"]:
+            self.calls.append(args)
+            return self.rest(args)
+        search = args[args.index("--search") + 1] if "--search" in args else ""
+        if args[:2] == ["issue", "list"] and search.endswith(" in:comments"):
+            text = search.rsplit(" in:", 1)[0].strip('"')
+            return json.dumps([{"number": i["number"], "title": i["title"], "state": i["state"]}
+                               for i in self.gi.values() if any(text in c for c in i["comments"])])
+        if args[:2] == ["issue", "list"] and self.gi:
+            self.issues = [{"number": i["number"], "title": i["title"], "state": i["state"], "labels": []}
+                           for i in self.gi.values()]
+        return super().__call__(args, timeout, retries)
+
+    def rest(self, args):
+        from urllib.parse import unquote
+        method, path = args[2], args[3].split("repos/acme/demo/", 1)[1]
+        f, raw = {}, {}
+        for flag, kv in zip(args[4::2], args[5::2]):
+            k, v = kv.split("=", 1)
+            (f if flag == "-f" else raw).setdefault(k, []).append(v)
+
+        def one(d, k):
+            return d.get(k, [None])[0]
+        parts = path.split("/")
+        if parts[0] == "labels":
+            if method == "POST":
+                self.gl[one(f, "name")] = {"color": one(f, "color"), "description": one(f, "description")}
+                return "{}"
+            name = unquote(parts[1])
+            if method == "DELETE":
+                del self.gl[name]
+                for i in self.gi.values():
+                    i["labels"] = [x for x in i["labels"] if x != name]
+                return ""
+            label = self.gl.pop(name)
+            new = one(f, "new_name") or name
+            label.update({k: one(f, k) for k in ("color", "description") if k in f})
+            self.gl[new] = label
+            for i in self.gi.values():
+                i["labels"] = [new if x == name else x for x in i["labels"]]
+            return "{}"
+        if parts[0] == "milestones":
+            if method == "POST":
+                n = self.milestone(one(f, "title"), one(f, "state").upper())
+                self.ms[n].update(due=(one(f, "due_on") or "")[:10] or None, description=one(f, "description") or "")
+                return json.dumps({"number": n})
+            m = self.ms[int(parts[1])]
+            for k, v in f.items():
+                key = {"due_on": "due"}.get(k, k)
+                m[key] = v[0][:10] if k == "due_on" else v[0].upper() if k == "state" else v[0]
+            return "{}"
+        if parts == ["issues"]:
+            n = max(self.gi, default=0) + 1
+            self.add(n, one(f, "title"), labels=f.get("labels[]", []), body=one(f, "body") or "",
+                     milestone=int(one(raw, "milestone")) if one(raw, "milestone") else None)
+            return json.dumps({"number": n, "id": 1000 + n, "html_url": f"https://github.com/acme/demo/issues/{n}"})
+        i = self.gi[int(parts[1])]
+        if len(parts) == 2:
+            for k in ("title", "body"):
+                if k in f:
+                    i[k] = one(f, k)
+            if "state" in f:
+                i["state"] = one(f, "state").upper()
+            if "milestone" in raw:
+                i["milestone"] = None if one(raw, "milestone") == "null" else int(one(raw, "milestone"))
+            return "{}"
+        if parts[2] == "labels":
+            if method == "POST":
+                i["labels"] += [x for x in f["labels[]"] if x not in i["labels"]]
+            else:
+                i["labels"].remove(unquote(parts[3]))
+            return "[]"
+        if parts[2] == "comments":
+            i["comments"].append(one(f, "body"))
+            return "{}"
+        if parts[2] == "sub_issues":
+            if self.fail_subs:
+                raise cl.GhError("gh: Not Found (HTTP 404)")
+            self.by_db(one(raw, "sub_issue_id"))["parent"] = i["number"]
+            return "{}"
+        if parts[2:] == ["dependencies", "blocked_by"]:
+            if self.fail_deps:
+                raise cl.GhError("gh: Not Found (HTTP 404)")
+            i["blocked"].append(self.by_db(one(raw, "issue_id"))["number"])
+            return "{}"
+        raise AssertionError(f"unexpected REST call {args}")
+
+    def rest_writes(self):
+        return [c for c in self.calls if c[:2] == ["api", "-X"]]
+
+
+PLAN = """# Epics migration: acme/demo
+
+- **Repo:** acme/demo
+- **Prefix:** DEM
+- **Hi areas:** deploy
+- **Extra labels:** dependencies
+
+## 1. Summary
+
+Prose the tool ignores.
+
+## 3. Labels
+
+| Action | Label | New name | Issues |
+| --- | --- | --- | --- |
+| rename | bug | type:fix | 1 |
+| delete | enhancement | | 0 |
+| keep | dependencies | | 0 |
+
+## 4. Milestones
+
+| Action | Title | New title | State | Due | Value delivered |
+| --- | --- | --- | --- | --- | --- |
+| rename | Phase 1 | Accounts live | open | 2027-01-31 | People can sign up |
+| create | v0.1 Prototype | | closed | | First build |
+
+## 5. Epics
+
+| Slug | Issue | Title | Definition |
+| --- | --- | --- | --- |
+| accounts | #7 | Accounts | Who can sign in \\| and how |
+| ops | new | Ops | How the app runs in production |
+
+## 6. Issues
+
+| Issue | Action | Title | Epic | Type | Risk | Size | Hi | Milestone | Blocked by | Commit | Into | Body | Comment |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | roadmap | |
+| #2 | keep | | accounts | planned | Lo | Sm | | v0.1 Prototype | | | | | |
+| #8 | later | | ops | infrastructure | Hi | Md | deploy | - | #1 | | | roadmap | |
+| #4 | merge | | | | | | | | | | #1 | | Same outcome as #1 |
+| #5 | not-planned | | | | | | | | | | | | Obsolete: replaced by #1 |
+| #3 | completed | | accounts | maintenance | Lo | Sm | | v0.1 Prototype | | SHA | | | |
+| #6 | flag | | | | | | | | | | | | Closed with no PR or commit: keep or not planned? |
+"""
+
+OLD_ROADMAP = """# Roadmap
+
+| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status | Acceptance |
+| --- | --- | --- | --- | --- | --- |
+| P1-01 | Signup | Med/- | Sm/- | Planned | Users sign up by email |
+| P1-02 | Reset password | Lo/Lo | Sm/Sm | Delivered | Reset by email |
+| P1-06 | Unclear | Lo/- | Sm/- | Delivered | — |
+| P1-08 | Deploy pipeline | Hi/- | Md/- | Planned | Deploys on merge |
+"""
+
+
+class EpicsParsing(unittest.TestCase):
+    def test_new_and_legacy_ids(self):
+        for token, want in (("PLT-57", "PLT-57"), ("hub-12345", "HUB-12345"), ("ACO-1", "ACO-1"), ("P1-03", "P1-03"),
+                            ("7.2", "7.2"), ("ADR-001", None), ("plt-", None)):
+            self.assertEqual(cl.norm_issue(token), want, token)
+        self.assertEqual(cl.issue_of("feat: cache decks", "feat/plt-57-cache-decks"), "PLT-57")
+        self.assertEqual(cl.issue_of("fix(ODP-1234): grain", None), "ODP-1234")
+        for branch in ("fix/node-18-upgrade", "feat/http-2-support", "feat/iso-8601-dates", "feat/utf-8-names"):
+            self.assertIsNone(cl.issue_of("chore: x", branch), branch)
+
+    def test_block_lines_and_the_none_default(self):
+        b = cl.parse_block(EPICS_AGENTS + "- **Release notes:** src/data/changelog.js, pt-BR\n")
+        self.assertEqual((b["framework"], b["prefix"], b["hi_areas"], b["release_notes"], b["extra_labels"]),
+                         ("epics", "DEM", ["deploy"], ("src/data/changelog.js", "pt-BR"), ["dependencies"]))
+        self.assertEqual(cl.parse_block("- **Profile:** solo\n")["framework"], "none")
+        self.assertEqual(cl.parse_block("- **Framework:** `phases`\n")["framework"], "phases")
+        self.assertEqual(cl.parse_block("- **Framework:** kanban\n")["framework"], "none")
+        self.assertTrue(cl.parse_block("- **Framework:** phase\n")["framework_invalid"])
+        self.assertIsNone(cl.parse_block("- **ID prefix:** WEB\n")["prefix"])  # a word never read as an ID
+        self.assertTrue(any("WEB is a word" in e for e in cl.parse_plan(PLAN.replace("**Prefix:** DEM", "**Prefix:** WEB"))[1]))
+        self.assertFalse(cl.parse_block("")["framework_invalid"])
+        self.assertEqual(cl.parse_block("- **Hi areas:** Bad Area, ok-one\n")["hi_areas"], ["ok-one"])
+        self.assertEqual(cl.parse_block("")["release_notes"], ("CHANGELOG.md", "English"))
+
+    def test_parse_plan_tables_and_errors(self):
+        plan, errors = cl.parse_plan(PLAN)
+        self.assertEqual(errors, [])
+        self.assertEqual(plan["header"]["prefix"], "DEM")
+        self.assertEqual([r["Issue"] for r in plan["issues"]][:3], ["#1", "#2", "#8"])
+        self.assertEqual(plan["epics"][0]["Definition"], "Who can sign in | and how")  # \| unescaped
+        broken = PLAN.replace("| Action | Label | New name | Issues |", "| Action | Label | Issues |")
+        broken = broken.replace("- **Prefix:** DEM", "- **Prefix:** demo").replace("## 5. Epics", "## 5. Areas")
+        _, errors = cl.parse_plan(broken)
+        self.assertTrue(any(e.startswith("V1") and "Prefix" in e for e in errors), errors)
+        self.assertTrue(any(e.startswith("V2") and "labels columns" in e for e in errors), errors)
+        self.assertTrue(any(e.startswith("V2") and "Epics" in e for e in errors), errors)
+
+    def test_desired_title_replaces_legacy_ids(self):
+        def mk(title):
+            return {"number": 4, "title": title}
+        self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "", "DEM"), "DEM-4: Signup")
+        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM", {"7.2"}), "DEM-4: Export")  # known legacy ID
+        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM"), "DEM-4: 7.2 Export")  # unknown: text
+        self.assertEqual(cl.desired_title(mk("Node-18 upgrade"), "", "DEM"), "DEM-4: Node-18 upgrade")  # not an ID
+        self.assertEqual(cl.desired_title(mk("Fix typo"), "", "DEM"), "DEM-4: Fix typo")
+        self.assertEqual(cl.desired_title(mk("DEM-4: Done"), "", "DEM"), "DEM-4: Done")
+        self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "Email signup", "DEM"), "DEM-4: Email signup")
+        self.assertEqual(cl.former_id({"comments": ["Formerly P1-03: the ID before\n\n<!-- epics-migrate:formerly -->"]}),
+                         "P1-03")
+        self.assertIsNone(cl.former_id({"comments": ["Formerly P1-03: typed by a person"]}))  # no marker
+
+
+def clean_state():
+    """A repo with zero drift: one epic (#1), one milestone, work issues open, later and closed."""
+    gh = EpicsGh()
+    for name in cl.scheme_labels(["accounts"], ["deploy"]):
+        gh.label(name)
+    m = gh.milestone("Accounts live")
+    gh.add(1, "DEM-1: Accounts", labels=["epic", "epic:accounts"], body="see docs/epics/accounts.md")
+    gh.add(2, "DEM-2: Signup", labels=["epic:accounts", "type:planned", "risk:Med", "size:Sm"], milestone=m, parent=1,
+           body="## Scope\n\nx\n\n## Acceptance\n\n- y")
+    gh.add(3, "DEM-3: Deploy", labels=["epic:accounts", "type:infrastructure", "risk:Hi", "size:Md", "hi:deploy"],
+           parent=1, body="## Scope\n\nx\n\n## Acceptance\n\n- y")
+    gh.add(4, "DEM-4: Old", state="CLOSED", labels=["epic:accounts", "type:fix", "risk:Lo", "size:Sm"],
+           milestone=m, parent=1, linked_pr=True)
+    gh.add(5, "DEM-5: Dupe", state="CLOSED", reason="NOT_PLANNED")
+    roadmap = ("# Roadmap\n\n## Epics\n\n| Epic | Issue | Doc |\n| --- | --- | --- |\n"
+               "| accounts | [DEM-1](https://github.com/acme/demo/issues/1) | x |\n\n"
+               "| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+               "| DEM-2 | Signup | accounts | planned | Accounts live | Med/- | Sm/- | Planned |\n"
+               "| DEM-3 | Deploy | accounts | infrastructure | - | Hi/- | Md/- | Planned |\n"
+               "| DEM-4 | Old | accounts | fix | Accounts live | Lo/Lo | Sm/Sm | Delivered |\n")
+    return gh, roadmap
+
+
+def state_of(gh):
+    real, cl.gh = cl.gh, gh
+    try:
+        return cl.fetch_repo_state("acme/demo")
+    finally:
+        cl.gh = real
+
+
+class EpicsDrift(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.top = Path(self.tmp.name)
+        (self.top / "docs" / "epics").mkdir(parents=True)
+        (self.top / "docs" / "epics" / "accounts.md").write_text("# Accounts\n")
+        self.block = cl.parse_block(EPICS_AGENTS)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def drift(self, gh, roadmap):
+        return {k: v for k, v in cl.epics_drift(self.block, state_of(gh), roadmap, self.top).items() if v}
+
+    def test_clean_repo_has_zero_drift(self):
+        gh, roadmap = clean_state()
+        self.assertEqual(self.drift(gh, roadmap), {})
+
+    def test_each_check_fires(self):
+        gh, roadmap = clean_state()
+        for title in ("Two", "Three", "Four"):
+            gh.milestone(title)  # D1: four open
+        gh.gi[2]["labels"] = ["epic:accounts", "epic:other", "type:planned", "type:fix", "risk:Med"]  # D3 D5 D6
+        gh.gi[3]["labels"] = ["epic:accounts", "type:infrastructure", "risk:Hi", "size:Md", "hi:cloud"]  # D7
+        gh.gi[3]["parent"] = None  # D4
+        gh.gi[3]["body"] = "no headings"  # D15
+        gh.add(6, "DEM-6: Closed quietly", state="CLOSED", labels=["epic:accounts", "type:fix", "risk:Lo", "size:Sm"],
+               parent=1)  # D2 (closed, no milestone), D8, D10 (no row)
+        gh.add(7, "Untitled thing", labels=["epic:accounts", "type:fix", "risk:Lo", "size:Sm"], parent=1,
+               milestone=1, body="## Scope\n\n## Acceptance\n")  # D9
+        gh.add(8, "DEM-2: Second with the same ID", labels=["epic:accounts", "type:fix", "risk:Lo", "size:Sm"],
+               parent=1, milestone=1, body="## Scope\n\n## Acceptance\n")  # D14
+        gh.label("wontfix")  # D11
+        gh.gi[1]["body"] = ""  # D12
+        roadmap += "| DEM-99 | Gone | accounts | fix | - | Lo/- | Sm/- | Planned |\n\n## Suggested order\n\n1. DEM-2\n"
+        gh.gi[4]["title"] = "P1-04: Old"  # D9: a legacy ID left after the migration
+        found = self.drift(gh, roadmap)
+        self.assertIn(["#4", "title starts with P1-04, not DEM-4"], found["D9"])
+        for key in ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15"):
+            self.assertIn(key, found, key)
+        self.assertIn(["DEM-99", "roadmap row with no GitHub issue"], found["D9"])
+
+    def test_closing_commit_or_migration_comment_is_not_d8(self):
+        gh, roadmap = clean_state()
+        gh.gi[4]["linked_pr"] = False
+        self.assertIn("D8", self.drift(gh, roadmap))
+        gh.gi[4]["comments"] = ["Completed in 1a2b3c4\n\n<!-- epics-migrate:completed -->"]
+        self.assertNotIn("D8", self.drift(gh, roadmap))
+        gh.gi[4]["comments"], gh.gi[4]["closer"] = [], "Commit"
+        self.assertNotIn("D8", self.drift(gh, roadmap))
+
+
+class EpicsFlow(FlowBase):
+    def setUp(self):
+        super().setUp()
+        self.fake = EpicsGh()
+        cl.gh = self.fake
+        (self.repo / "AGENTS.md").write_text(EPICS_AGENTS)
+        self.sha = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
+                                  text=True, check=True).stdout.strip()[:10]
+
+    def run_failing(self, *argv):
+        err, out = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stderr", err), redirect_stdout(out), self.assertRaises(SystemExit):
+            cl.main(list(argv))
+        return err.getvalue() + out.getvalue()
+
+    def seed_migration(self):
+        g = self.fake
+        for name in ("bug", "enhancement", "phase:P1", "dependencies"):
+            g.label(name)
+        g.label("risk:Lo", "000000")  # wrong colour: migrate sets the scheme's
+        g.label("type:fix", "d73a4a", "Something does not work as intended")
+        g.milestone("Phase 1")
+        g.add(1, "P1-01: Signup", labels=["phase:P1", "bug"], body="Old notes")
+        g.add(2, "P1-02: Reset password", state="CLOSED", labels=["phase:P1"], linked_pr=True)
+        g.add(3, "Fix typo", state="CLOSED")
+        g.add(4, "P1-04: Signup again", labels=["enhancement"])
+        g.add(5, "P1-05: Old idea")
+        g.add(6, "P1-06: Unclear", state="CLOSED")
+        g.add(7, "Tracking: Accounts", labels=["phase:P1"])
+        g.add(8, "P1-08: Deploy pipeline")
+        g.add(9, "P1-09: Dropped", state="CLOSED", reason="NOT_PLANNED")
+        (self.repo / "docs" / "history").mkdir(parents=True)
+        (self.repo / "docs" / "history" / "ROADMAP-phases.md").write_text(OLD_ROADMAP)
+        plan = self.repo / "docs" / "history" / "epics-migration.md"
+        plan.write_text(PLAN.replace("SHA", self.sha))
+        return plan
+
+    def test_migrate_dry_run_then_apply_then_nothing_to_do(self):
+        self.seed_migration()
+        out = self.run_cli("migrate", "--plan", "docs/history/epics-migration.md")
+        self.assertEqual(self.fake.rest_writes(), [])  # the dry run writes nothing
+        self.assertIn("create epic issue \"DEM-<n>: Ops\"", out)
+        self.assertIn("gh issue close 4 -R acme/demo --reason \"not planned\"", out)
+        self.assertIn("gh issue close 5 -R acme/demo --reason \"not planned\"", out)
+        self.assertIn("0 errors; run again with --yes", out)
+        out = self.run_cli("migrate", "--plan", "docs/history/epics-migration.md", "--yes")
+        g = self.fake.gi
+        ops = max(g)  # the new epic
+        self.assertEqual(g[ops]["title"], f"DEM-{ops}: Ops")
+        self.assertEqual(sorted(g[ops]["labels"]), ["epic", "epic:ops"])
+        self.assertEqual(g[7]["title"], "DEM-7: Accounts")
+        self.assertIn("docs/epics/accounts.md", g[7]["body"])
+        self.assertEqual(sorted(g[7]["labels"]), ["epic", "epic:accounts"])
+        self.assertEqual(sorted(g[1]["labels"]), ["epic:accounts", "risk:Med", "size:Sm", "type:fix"])  # bug -> type:fix
+        self.assertEqual((g[1]["parent"], self.fake.ms[g[1]["milestone"]]["title"]), (7, "Accounts live"))
+        self.assertTrue(g[1]["body"].startswith("## Scope\n\nSignup\n\n## Acceptance\n\nUsers sign up by email"))
+        self.assertIn("## Notes\n\nOld notes", g[1]["body"])
+        self.assertEqual((g[8]["milestone"], g[8]["parent"], g[8]["blocked"]), (None, ops, [1]))
+        self.assertIn("hi:deploy", g[8]["labels"])
+        self.assertEqual(g[3]["title"], "DEM-3: Fix typo")
+        self.assertEqual((g[1]["title"], g[8]["title"]), ("DEM-1: Signup", "DEM-8: Deploy pipeline"))  # new IDs
+        self.assertTrue(any(c.startswith("Formerly P1-01: ") for c in g[1]["comments"]))
+        self.assertFalse(any(c.startswith("Formerly") for c in g[3]["comments"]))  # had no ID
+        self.assertEqual(g[4]["title"], "P1-04: Signup again")  # a merge row is closed by Filipe, not retitled
+        self.assertTrue(any(c.startswith(f"Completed in {self.sha}") for c in g[3]["comments"]))
+        self.assertTrue(any(c.startswith("Merged into #1: Same outcome") for c in g[4]["comments"]))
+        self.assertTrue(any(c.startswith("Absorbs #4.") for c in g[1]["comments"]))
+        self.assertIn("needs:filipe", g[6]["labels"])
+        self.assertEqual((g[4]["state"], g[5]["state"]), ("OPEN", "OPEN"))  # migrate closes nothing
+        for gone in ("bug", "enhancement", "phase:P1"):
+            self.assertNotIn(gone, self.fake.gl)
+        self.assertEqual(self.fake.gl["risk:Lo"]["color"], "c2e0c6")
+        titles = {m["title"]: m["state"] for m in self.fake.ms.values()}
+        self.assertEqual(titles, {"Accounts live": "OPEN", "v0.1 Prototype": "CLOSED"})
+        self.assertIn("for Filipe to run", out)
+        before = len(self.fake.rest_writes())
+        self.assertIn("nothing to do", self.run_cli("migrate", "--plan", "docs/history/epics-migration.md"))
+        self.run_cli("migrate", "--plan", "docs/history/epics-migration.md", "--yes")
+        self.assertEqual(len(self.fake.rest_writes()), before)  # a re-run writes nothing
+        # a change started under its legacy ID before the migration still finds its issue
+        self.assertIn("GitHub issue: #1 (open)", self.run_cli("start", "--issue", "P1-01", "--title", "Signup"))
+
+    def test_migrate_validation_stops_before_any_write(self):
+        plan = self.seed_migration()
+        text = plan.read_text()
+        text = text.replace("| #2 | keep |", "| #2 | later |")  # V4: later on a closed issue
+        text = text.replace("| Hi | Md | deploy |", "| Hi | Md | |")  # V6: Hi without an area
+        text = text.replace("| #5 | not-planned | | | | | | | | | | | | Obsolete: replaced by #1 |\n", "")  # V3
+        text = text.replace("| #4 | merge | | | | | | | | | | #1 |", "| #4 | merge | | | | | | | | | | #5 |")  # V12
+        self.fake.label("question")  # V10: on GitHub, not in the scheme, not in the Labels table
+        text = text.replace("| keep | dependencies | | 0 |", "| keep | dependencies | | 0 |\n| delete | needs:filipe | | 0 |")
+        text = text.replace("| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | roadmap | |",
+                            "| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | ../../secret.md | |")  # V15
+        for title in ("Two", "Three", "Four"):  # V9
+            text = text.replace("| create | v0.1 Prototype |", f"| create | {title} | | open | | x |\n| create | v0.1 Prototype |", 1)
+        plan.write_text(text)
+        self.fake.gi[8]["title"] = "P1-01: Deploy pipeline"  # V14: a legacy ID on two issues
+        self.fake.gi[2]["title"] = "Fix-12: Reset password"  # W4: ID-shaped, not in the old roadmap
+        old = self.repo / "docs" / "history" / "ROADMAP-phases.md"
+        old.write_text(old.read_text() + "| DEM-3 | Clash | Lo/- | Sm/- | Planned | x |\n")  # V14: prefix-shaped
+        report = self.run_failing("migrate", "--plan", str(plan))
+        for rule in ("V14 IDs: legacy ID P1-01 is on #1, #8", "V14 IDs: docs/history/ROADMAP-phases.md has DEM-3",
+                     "W4 #2 title starts with 'FIX-12'"):
+            self.assertIn(rule, report)
+        for rule in ("V3 coverage: #5 has no row", "V4 action: #2", "V6 values: #8", "V9 horizon",
+                     "V10 labels: 'question' is neither", "V12 links: #4 merges into #5",
+                     "V10 labels: 'needs:filipe' is a scheme label", "V15 bodies: #1 Body file '../../secret.md'"):
+            self.assertIn(rule, report)
+        self.assertEqual(self.fake.rest_writes(), [])
+
+    def test_dependency_fallback_and_sub_issue_failure(self):
+        self.seed_migration()
+        self.fake.fail_deps = True
+        self.run_cli("migrate", "--plan", "docs/history/epics-migration.md", "--yes")
+        self.assertIn("Depends on: #1", self.fake.gi[8]["body"])
+        self.assertEqual(self.fake.gi[8]["blocked"], [])
+        self.fake.gi[1]["parent"] = None
+        self.fake.fail_subs = True
+        self.assertIn("failed: #1: parent", self.run_failing("migrate", "--plan", "docs/history/epics-migration.md", "--yes"))
+
+    def epic_repo(self):
+        g = self.fake
+        for name in cl.scheme_labels(["accounts"], ["deploy"]):
+            g.label(name)
+        m = g.milestone("Accounts live")
+        g.add(1, "DEM-1: Accounts", labels=["epic", "epic:accounts"], body="docs/epics/accounts.md")
+        g.add(2, "DEM-2: Signup", labels=["epic:accounts", "type:planned", "risk:Med", "size:Sm"], milestone=m, parent=1)
+        g.add(3, "DEM-3: Reset", labels=["epic:accounts", "type:planned", "risk:Lo", "size:Sm"], milestone=m, parent=1)
+        return m
+
+    def test_start_and_finish_under_epics(self):
+        self.epic_repo()
+        out = self.run_cli("start", "--issue", "dem-2", "--title", "Signup", "--kind", "feat", "--risk", "Med",
+                           "--size", "Sm")
+        self.assertIn("Framework: epics", out)
+        self.assertIn("GitHub issue: #2 (open) · epic #1 accounts · milestone Accounts live", out)
+        self.assertIn('PR body: "Closes #2" / "Part of #1"', out)
+        notes = Path(re.search(r"PR text: (\S+)", out).group(1))
+        notes.write_text("## Summary\n\nSignup.\n\nCloses #2\n\n## Questions and decisions\n\n- plan approved: as proposed\n")
+        self.assertIn("has no \"Part of #1\"", self.run_failing("finish"))
+        notes.write_text(notes.read_text().replace("Closes #2", "Closes #2\nPart of #1"))
+        self.run_cli("finish")
+        # the epic's last open sub-issue: its PR closes the epic too
+        self.fake.gi[3]["state"] = "CLOSED"
+        out = self.run_cli("start", "--issue", "DEM-2", "--title", "Signup", "--new")
+        self.assertIn('"Closes #2" / "Closes #1"', out)
+        self.assertIn("Milestone end", out)
+        self.assertIn("says \"Closes #1\" as well", self.run_failing("finish", "--id", "2", "--body", str(notes)))
+
+    def test_framework_none_checks_no_links_and_no_drift(self):
+        plain = "## Agent workflow\n\n- **Profile:** reviewed\n"
+        (self.repo / "AGENTS.md").write_text(plain)
+        self.fake.files["AGENTS.md"] = plain
+        self.fake.issue(4, "P1-04: Password reset")
+        out = self.run_cli("start", "--issue", "P1-04", "--title", "Reset")
+        self.assertIn("Framework: none (no Framework line", out)
+        self.assertNotIn("GitHub issue:", out)
+        notes = Path(re.search(r"PR text: (\S+)", out).group(1))
+        notes.write_text("## Summary\n\nReset.\n\n## Questions and decisions\n\n- plan approved: as proposed\n")
+        self.run_cli("finish")  # no Closes line needed
+        self.assertIn("no roadmap or GitHub-issue rules", self.run_cli("issues"))
+
+    def test_issues_new_move_and_drift_report(self):
+        self.epic_repo()
+        g = self.fake
+        g.add(4, "DEM-4: Ops", labels=["epic", "epic:ops"], state="CLOSED")
+        body = self.repo.parent / "body.md"
+        body.write_text("## Scope\n\nCache decks.\n\n## Acceptance\n\n- works offline\n")
+        args = ("issues", "--new", "Cache decks", "--epic", "accounts", "--type", "planned", "--risk", "Hi",
+                "--size", "Md", "--hi", "deploy", "--milestone", "Accounts live", "--blocked-by", "2",
+                "--body-file", str(body))
+        self.assertIn("run again with --yes", self.run_cli(*args))
+        self.assertEqual(g.rest_writes(), [])
+        out = self.run_cli(*args, "--yes")
+        new = g.gi[5]
+        self.assertEqual((new["title"], new["parent"], new["blocked"], new["milestone"]), ("DEM-5: Cache decks", 1, [2], 1))
+        self.assertIn("| [DEM-5](https://github.com/acme/demo/issues/5) | Cache decks | accounts | planned |", out)
+        err = self.run_failing("issues", "--new", "X", "--epic", "accounts", "--type", "planned", "--risk", "Hi",
+                               "--size", "Sm", "--body-file", str(body))
+        self.assertIn("--hi names", err)
+        self.run_cli("issues", "--move", "5", "--epic", "ops", "--why", "It is about running the app", "--yes")
+        self.assertEqual((g.gi[5]["parent"], g.gi[4]["state"]), (4, "OPEN"))  # re-parented; the closed epic reopened
+        self.assertIn("epic:ops", g.gi[5]["labels"])
+        self.assertNotIn("epic:accounts", g.gi[5]["labels"])
+        self.assertTrue(g.gi[5]["comments"][-1].startswith("Moved to epic ops (#4): It is about"))
+        (self.repo / "ROADMAP.md").write_text("# Roadmap\n")
+        out = self.run_cli("issues")
+        self.assertIn("D10 missing roadmap row", out)
+
+    def test_milestone_prints_notes_draft_and_checklist(self):
+        self.epic_repo()
+        self.fake.gi[3]["state"] = "CLOSED"
+        out = self.run_cli("milestone", "Accounts live")
+        self.assertIn("Accounts live (open): 1 closed issue, 1 open: #2", out)
+        self.assertIn("### planned\n\n- Reset (#3)", out)
+        self.assertIn("Release notes draft for CHANGELOG.md (English)", out)
+        self.assertIn("## Milestone close: Accounts live", out)
+
+
+class Dump(FlowBase):
+    def test_export_db_and_import(self):
+        self.run_cli("start", "--issue", "P1-04", "--title", "Reset", "--no-sync")
+        outside = Path(self.tmp.name) / "backups" / "ledger-dump.db"
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit):
+            self.run_cli("export", "--format", "db", "--out", str(self.repo / "dump.db"))
+        self.assertIn("inside a git work tree", err.getvalue())
+        self.assertIn("wrote the whole ledger (1 change", self.run_cli("export", "--format", "db", "--out", str(outside)))
+        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("export", "--format", "db", "--out", str(outside))  # exists: needs --force
+        self.run_cli("start", "--issue", "P1-05", "--title", "Second", "--no-sync", "--new")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit):
+            self.run_cli("import", str(outside))
+        self.assertIn("pass --replace", err.getvalue())
+        self.assertIn("imported 1 change", self.run_cli("import", str(outside), "--replace"))
+        self.assertEqual([r["issue"] for r in self.query("SELECT issue FROM changes")], ["P1-04"])
+        self.assertEqual(len(list(Path(os.environ["CHANGE_LEDGER_DB"]).parent.glob("ledger.db.bak-*"))), 1)
+        os.environ["CHANGE_LEDGER_DB"] = str(Path(self.tmp.name) / "fresh" / "ledger.db")
+        self.assertIn("imported 1 change", self.run_cli("import", str(outside)))  # an empty ledger needs no --replace
+        live = Path(os.environ["CHANGE_LEDGER_DB"])
+        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("export", "--format", "db", "--out", str(live), "--force")  # never over the live ledger
+        for extra in live.parent.glob("ledger.db-*"):
+            extra.unlink()
+        live.write_bytes(b"not a database")  # corrupt: the usual reason to restore
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit):
+            self.run_cli("import", str(outside))
+        self.assertIn("an unreadable database", err.getvalue())
+        self.assertIn("imported 1 change", self.run_cli("import", str(outside), "--replace"))
+        baks = [b for b in live.parent.glob("ledger.db.bak-*") if not b.name.endswith(("-wal", "-shm"))]
+        self.assertEqual([b.read_bytes() for b in baks], [b"not a database"])
 
 
 if __name__ == "__main__":
