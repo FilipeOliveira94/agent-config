@@ -5,7 +5,14 @@ description: "Second pass over prose a person will read, once the draft exists: 
 
 # Plain voice
 
+<!-- claude-ai: begin -->
 Adapted from unslop by Lauren Tan (MIT, see `LICENSE`). This is an edit pass over a draft that already exists. It does not decide facts, structure or shape: `linkedin-platform-post` owns those for posts, `issue-cycle` for PRs.
+<!-- claude-ai: else
+Adapted from unslop by Lauren Tan (MIT, license at the end). This is an edit pass over a draft that already exists. It does not decide facts, structure or shape: `linkedin-platform-post` owns those for posts, `issue-cycle` for PRs.
+
+Source of truth: `skills/plain-voice/` in the agent-config repo, where the voice samples and edit log live in `voice/`; here they are inlined at the end. This copy is the claude.ai build of it; change the repo first, then update this copy.
+-->
+<!-- claude-ai: end -->
 
 ## Pick the register
 
@@ -20,18 +27,33 @@ Do not run it on commit messages one by one, on text the user wrote and did not 
 
 ## Process
 
+<!-- claude-ai: begin -->
 1. Read `voice/samples.md` and `voice/edits.md` when they have entries. They beat every rule below: when a sample does something a rule forbids, follow the sample.
+<!-- claude-ai: else
+1. Read the "Voice samples" and "Edit log" sections at the end of this skill. They beat every rule below: when a sample does something a rule forbids, follow the sample.
+-->
+<!-- claude-ai: end -->
 2. Scan the draft for the patterns below.
 3. Rewrite. Keep every fact, number, link and claim exactly. Change words and rhythm only.
 4. Spoken register: read it aloud. Would Filipe say this to a colleague? Rewrite any line where the answer is no.
 5. Ask what in the text still says "a model wrote this", and fix it.
+<!-- claude-ai: begin -->
 6. Report in a few lines what changed: the patterns removed and any line you were unsure about. When the user vetoes a change or rewrites a line, add the pair to `voice/edits.md`.
+<!-- claude-ai: else
+6. Report in a few lines what changed: the patterns removed and any line you were unsure about. When the user vetoes a change or rewrites a line, offer to add the pair to `voice/edits.md` in the agent-config repo (a PR), then update this copy.
+-->
+<!-- claude-ai: end -->
 
 ## Sounding natural (spoken register)
 
 Removing tells gives clean text. Natural is a different thing.
 
+<!-- claude-ai: begin -->
 These come from Filipe's published posts and his notes on drafts that failed (`voice/`).
+<!-- claude-ai: else
+These come from Filipe's published posts and his notes on drafts that failed.
+-->
+<!-- claude-ai: end -->
 
 - **Full sentences, joined the way people talk.** Use "e", "mas", "então", "ou seja", "porque" to connect ideas. Paragraphs run two to five sentences. A one-line paragraph is for the opening and the closing only. A chain of short, clipped sentences is the most common failure in Filipe's notes ("frases curtas e sem construção gramatical").
 - **One story per post.** Pick the thread (the problem, what changed, the result) and keep only the details that move it. A post that names every mechanism, metric and tool reads as a changelog.
@@ -64,6 +86,7 @@ Keep:
 - `você`. Do not switch to `tu` unless the user writes that way.
 - `a gente`, `pra`, `pro`, `tá`, `dá uma olhada` when the sentence wants them, not in every line.
 - Expressions Filipe uses: "ficou na minha cabeça", "me fez pensar", "me deixou impressionado", "criamos algo diferente, porém, efetivo", "vamos precisar ajustar isso aí", "pasmem", "Óbvio,". Use one when it fits; never stack them.
+- English tech terms that Brazilian data people actually say, over a literal translation: "em batch", not "em lote"; also "streaming", "pipeline", "deploy", "dashboard". Translate only when the Portuguese word is the more common one in the field.
 - Punctuation the way a Brazilian writes it. A rare dash or a real parenthetical is fine in Portuguese; the dash rule below is for English.
 
 ## Patterns to remove
@@ -119,3 +142,7 @@ Keep:
 29. **Active voice.** "Queries are validated" becomes "the compiler validates queries", unless the actor is unknown or does not matter.
 30. **Adverbs.** "significantly improves" becomes the measured change. An adverb propping up a verb means the verb is wrong.
 31. **Plain words.** utilize, leverage, facilitate, numerous, in the event that: use, use, help, many, if.
+
+<!-- claude-ai: include voice/samples.md -->
+<!-- claude-ai: include voice/edits.md -->
+<!-- claude-ai: include LICENSE as "License (unslop)" -->

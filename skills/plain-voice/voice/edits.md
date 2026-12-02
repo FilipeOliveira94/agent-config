@@ -24,6 +24,12 @@ Lines from a draft that still felt off, and what Filipe said about them. `plain-
 
 -->
 
+### 2026-11-26 · LinkedIn draft on the architecture map (open-data-platform)
+
+- Draft: "A parte em lote já roda de ponta a ponta."
+- Filipe: "A parte em batch já roda de ponta a ponta."
+- Why: the English term is the one people use. Now a rule in `SKILL.md` ("Keep").
+
 ### 2026-11-25 · LinkedIn draft on full overwrite vs incremental (open-data-platform)
 
 The whole draft:
