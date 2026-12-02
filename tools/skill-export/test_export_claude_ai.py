@@ -39,11 +39,18 @@ class BuildTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build(d)
 
+    def test_begin_without_else_fails(self):
+        d = self.skill({"SKILL.md": "<!-- claude-ai: begin -->\na\n<!-- claude-ai: end -->\nkeep\n<!-- claude-ai: begin -->\nb\n<!-- claude-ai: else\nc\n-->\n<!-- claude-ai: end -->\n"})
+        with self.assertRaises(SystemExit):
+            build(d)
+
     def test_repo_skills_build(self):
         for skill in ("plain-voice", "linkedin-platform-post"):
             out = build(REPO / "skills" / skill)
             self.assertNotIn("claude-ai:", out)
             self.assertTrue(out.startswith("---\nname: "))
+        self.assertIn("## Voice samples", build(REPO / "skills" / "plain-voice"))
+        self.assertIn("no bundled files", build(REPO / "skills" / "linkedin-platform-post"))
 
 
 if __name__ == "__main__":

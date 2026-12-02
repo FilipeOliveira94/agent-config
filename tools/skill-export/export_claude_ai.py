@@ -17,8 +17,8 @@ Claude Code and Codex read as plain comments:
 
 An include inlines the file as a "##" section: a Markdown file's "# Title"
 becomes the section heading and its other headings go one level down; a
-file without a heading needs `as "<title>"`. HTML comments inside an
-included file (templates) are dropped. The "else" text must not contain
+file without a heading needs `as "<title>"`. HTML comments that start a line
+in an included file (templates) are dropped. The "else" text must not contain
 "-->".
 
 Usage: export_claude_ai.py <skill-dir> [<out-file>]
@@ -33,7 +33,7 @@ SWAP = re.compile(
     re.S,
 )
 INCLUDE = re.compile(r'^<!-- claude-ai: include (?P<path>\S+)(?: as "(?P<title>[^"]+)")? -->$', re.M)
-COMMENT = re.compile(r"\n?<!--.*?-->\n?", re.S)
+COMMENT = re.compile(r"^<!--.*?-->[ \t]*\n?", re.S | re.M)
 FENCE = re.compile(r"^(```|~~~)")
 
 
@@ -41,7 +41,7 @@ def inline(skill_dir: Path, rel: str, title: str | None) -> str:
     path = (skill_dir / rel).resolve()
     if skill_dir.resolve() not in path.parents:
         sys.exit(f"include outside the skill: {rel}")
-    text = COMMENT.sub("\n", path.read_text()).strip("\n")
+    text = COMMENT.sub("", path.read_text()).strip("\n")
     lines, out, in_fence = text.splitlines(), [], False
     if title is None:
         if not lines or not lines[0].startswith("# "):
@@ -57,6 +57,11 @@ def inline(skill_dir: Path, rel: str, title: str | None) -> str:
 
 def build(skill_dir: Path) -> str:
     text = (skill_dir / "SKILL.md").read_text()
+    blocks = SWAP.findall(text)
+    if len(blocks) != text.count("<!-- claude-ai: begin -->") or any(
+        "<!-- claude-ai:" in src for src, _ in blocks
+    ):
+        sys.exit("each claude-ai begin needs its own else and end")
     text = SWAP.sub(lambda m: m["app"], text)
     text = INCLUDE.sub(lambda m: inline(skill_dir, m["path"], m["title"]), text)
     if "claude-ai:" in text:
