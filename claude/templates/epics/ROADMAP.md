@@ -8,14 +8,14 @@ Attributes only. Scope and acceptance live in each GitHub issue; order lives in 
 | --- | --- | --- |
 | study-flow | [PLT-45](https://github.com/OWNER/REPO/issues/45) | [docs/epics/study-flow.md](docs/epics/study-flow.md) |
 
-## v0.2 Offline study
+## v0.2.0 Offline study
 
 Value: players can study a specialty without a connection.
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [PLT-57](https://github.com/OWNER/REPO/issues/57) | Cache decks offline | study-flow | planned | v0.2 Offline study | Med/- | Md/- | Planned |
-| [P2-04](https://github.com/OWNER/REPO/issues/12) | Sync progress on reconnect | study-flow | planned | v0.2 Offline study | Med/- | Sm/- | In progress |
+| [PLT-57](https://github.com/OWNER/REPO/issues/57) | Cache decks offline | study-flow | planned | v0.2.0 Offline study | Med/- | Md/- | Planned |
+| [P2-04](https://github.com/OWNER/REPO/issues/12) | Sync progress on reconnect | study-flow | planned | v0.2.0 Offline study | Med/- | Sm/- | In progress |
 
 ## Later
 
@@ -46,8 +46,8 @@ Unscheduled work, no milestone, by type. Each section has the same table as Fixe
 
 One table per closed milestone, newest first (Q4).
 
-### v0.1 Playable prototype
+### v0.1.0 Playable prototype
 
 | ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [PLT-3](https://github.com/OWNER/REPO/issues/3) | Fix dosage rounding | medical-content | fix | v0.1 Playable prototype | Hi/Hi | Sm/Sm | Verified |
+| [PLT-3](https://github.com/OWNER/REPO/issues/3) | Fix dosage rounding | medical-content | fix | v0.1.0 Playable prototype | Hi/Hi | Sm/Sm | Verified |

@@ -6,8 +6,9 @@
 
 - **Repo:** <owner/repo>
 - **Prefix:** <ACO|PDL|ODP|PLT|HUB>
-- **Hi areas:** <area-slug>, <area-slug>
+- **Hi areas:** <shared names that fit: deploy, personal-data, legal, secrets>, agent-ci, <project areas>
 - **Extra labels:** <label>, … (or leave the line out)
+- **Report labels:** <label automation puts on the issues it opens>, … (or leave the line out)
 
 ## 1. Summary
 
@@ -35,9 +36,10 @@ The lines this migration adds to the `AGENTS.md` "Agent workflow" block. The hea
 | --- | --- | --- |
 | Framework | epics | |
 | ID prefix | | |
-| Hi areas | | one area per Hi-risk concern, with what each covers |
-| Release notes | CHANGELOG.md, English | |
+| Hi areas | | one area per Hi-risk concern, with what each covers; shared names where they fit, always agent-ci |
+| Release notes | | front-end-facing projects only: the users' notes and their language (CHANGELOG.md in English is always written) |
 | Extra labels | | |
+| Report labels | | the automation that sets each |
 
 ## 3. Labels
 
@@ -58,8 +60,8 @@ The lines this migration adds to the `AGENTS.md` "Agent workflow" block. The hea
 
 Sorted by Action (keep, later, merge, not-planned, completed, flag), then Epic, then issue number.
 
-| Issue | Action | Title | Epic | Type | Risk | Size | Hi | Milestone | Blocked by | Commit | Into | Body | Comment |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Issue | Action | Title | Epic | Type | Risk | Size | Hi | Milestone | Blocked by | Commit | Into | Body | Comment | Labels |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
 ## 7. Questions for Filipe
 
@@ -69,7 +71,7 @@ Numbered. Each names the issues it covers (every `flag` row appears in one), the
 
 ## 8. Validation
 
-The summary that `change-ledger migrate --plan docs/history/epics-migration.md` printed (errors must be zero; list each warning with the reason it stays). Before `migrate` exists: "checked by hand against V1–V15", and the dry run is pasted before applying.
+The summary that `change-ledger migrate --plan docs/history/epics-migration.md` printed (errors must be zero; list each warning with the reason it stays). For each body shape, say which issue `--show-body <N>` was checked on.
 
 ## 9. Docs
 

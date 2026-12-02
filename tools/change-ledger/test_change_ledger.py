@@ -1197,7 +1197,7 @@ class Flow(FlowBase):
 # ---------------------------------------------------------------- epics framework
 
 EPICS_AGENTS = ("## Agent workflow\n\n- **Profile:** reviewed\n- **Framework:** epics\n- **ID prefix:** DEM\n"
-                "- **Hi areas:** deploy\n- **Extra labels:** dependencies\n")
+                "- **Hi areas:** deploy, agent-ci\n- **Extra labels:** dependencies\n")
 
 
 class EpicsGh(FakeGh):
@@ -1370,7 +1370,7 @@ PLAN = """# Epics migration: acme/demo
 
 - **Repo:** acme/demo
 - **Prefix:** DEM
-- **Hi areas:** deploy
+- **Hi areas:** deploy, agent-ci
 - **Extra labels:** dependencies
 
 ## 1. Summary
@@ -1389,8 +1389,8 @@ Prose the tool ignores.
 
 | Action | Title | New title | State | Due | Value delivered |
 | --- | --- | --- | --- | --- | --- |
-| rename | Phase 1 | Accounts live | open | 2027-01-31 | People can sign up |
-| create | v0.1 Prototype | | closed | | First build |
+| rename | Phase 1 | v0.2.0 Accounts live | open | 2027-01-31 | People can sign up |
+| create | v0.1.0 Prototype | | closed | | First build |
 
 ## 5. Epics
 
@@ -1403,12 +1403,12 @@ Prose the tool ignores.
 
 | Issue | Action | Title | Epic | Type | Risk | Size | Hi | Milestone | Blocked by | Commit | Into | Body | Comment |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | roadmap | |
-| #2 | keep | | accounts | planned | Lo | Sm | | v0.1 Prototype | | | | | |
+| #1 | keep | | accounts | fix | Med | Sm | | v0.2.0 Accounts live | | | | roadmap | |
+| #2 | keep | | accounts | planned | Lo | Sm | | v0.1.0 Prototype | | | | | |
 | #8 | later | | ops | infrastructure | Hi | Md | deploy | - | #1 | | | roadmap | |
 | #4 | merge | | | | | | | | | | #1 | | Same outcome as #1 |
 | #5 | not-planned | | | | | | | | | | | | Obsolete: replaced by #1 |
-| #3 | completed | | accounts | maintenance | Lo | Sm | | v0.1 Prototype | | SHA | | | |
+| #3 | completed | | accounts | maintenance | Lo | Sm | | v0.1.0 Prototype | | SHA | | | |
 | #6 | flag | | | | | | | | | | | | Closed with no PR or commit: keep or not planned? |
 """
 
@@ -1436,7 +1436,7 @@ class EpicsParsing(unittest.TestCase):
     def test_block_lines_and_the_none_default(self):
         b = cl.parse_block(EPICS_AGENTS + "- **Release notes:** src/data/changelog.js, pt-BR\n")
         self.assertEqual((b["framework"], b["prefix"], b["hi_areas"], b["release_notes"], b["extra_labels"]),
-                         ("epics", "DEM", ["deploy"], ("src/data/changelog.js", "pt-BR"), ["dependencies"]))
+                         ("epics", "DEM", ["deploy", "agent-ci"], ("src/data/changelog.js", "pt-BR"), ["dependencies"]))
         self.assertEqual(cl.parse_block("- **Profile:** solo\n")["framework"], "none")
         self.assertEqual(cl.parse_block("- **Framework:** `phases`\n")["framework"], "phases")
         self.assertEqual(cl.parse_block("- **Framework:** kanban\n")["framework"], "none")
@@ -1478,9 +1478,9 @@ class EpicsParsing(unittest.TestCase):
 def clean_state():
     """A repo with zero drift: one epic (#1), one milestone, work issues open, later and closed."""
     gh = EpicsGh()
-    for name in cl.scheme_labels(["accounts"], ["deploy"]):
+    for name in cl.scheme_labels(["accounts"], ["deploy", "agent-ci"]):
         gh.label(name)
-    m = gh.milestone("Accounts live")
+    m = gh.milestone("v0.2.0 Accounts live")
     gh.add(1, "DEM-1: Accounts", labels=["epic", "epic:accounts"], body="see docs/epics/accounts.md")
     gh.add(2, "DEM-2: Signup", labels=["epic:accounts", "type:planned", "risk:Med", "size:Sm"], milestone=m, parent=1,
            body="## Scope\n\nx\n\n## Acceptance\n\n- y")
@@ -1493,9 +1493,9 @@ def clean_state():
                "| accounts | [DEM-1](https://github.com/acme/demo/issues/1) | x |\n\n"
                "| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |\n"
                "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
-               "| DEM-2 | Signup | accounts | planned | Accounts live | Med/- | Sm/- | Planned |\n"
+               "| DEM-2 | Signup | accounts | planned | v0.2.0 Accounts live | Med/- | Sm/- | Planned |\n"
                "| DEM-3 | Deploy | accounts | infrastructure | - | Hi/- | Md/- | Planned |\n"
-               "| DEM-4 | Old | accounts | fix | Accounts live | Lo/Lo | Sm/Sm | Delivered |\n")
+               "| DEM-4 | Old | accounts | fix | v0.2.0 Accounts live | Lo/Lo | Sm/Sm | Delivered |\n")
     return gh, roadmap
 
 
@@ -1613,7 +1613,7 @@ class EpicsFlow(FlowBase):
         self.assertIn("docs/epics/accounts.md", g[7]["body"])
         self.assertEqual(sorted(g[7]["labels"]), ["epic", "epic:accounts"])
         self.assertEqual(sorted(g[1]["labels"]), ["epic:accounts", "risk:Med", "size:Sm", "type:fix"])  # bug -> type:fix
-        self.assertEqual((g[1]["parent"], self.fake.ms[g[1]["milestone"]]["title"]), (7, "Accounts live"))
+        self.assertEqual((g[1]["parent"], self.fake.ms[g[1]["milestone"]]["title"]), (7, "v0.2.0 Accounts live"))
         self.assertTrue(g[1]["body"].startswith("## Scope\n\nSignup\n\n## Acceptance\n\nUsers sign up by email"))
         self.assertIn("## Notes\n\nOld notes", g[1]["body"])
         self.assertEqual((g[8]["milestone"], g[8]["parent"], g[8]["blocked"]), (None, ops, [1]))
@@ -1632,7 +1632,7 @@ class EpicsFlow(FlowBase):
             self.assertNotIn(gone, self.fake.gl)
         self.assertEqual(self.fake.gl["risk:Lo"]["color"], "c2e0c6")
         titles = {m["title"]: m["state"] for m in self.fake.ms.values()}
-        self.assertEqual(titles, {"Accounts live": "OPEN", "v0.1 Prototype": "CLOSED"})
+        self.assertEqual(titles, {"v0.2.0 Accounts live": "OPEN", "v0.1.0 Prototype": "CLOSED"})
         self.assertIn("for Filipe to run", out)
         before = len(self.fake.rest_writes())
         self.assertIn("nothing to do", self.run_cli("migrate", "--plan", "docs/history/epics-migration.md"))
@@ -1650,10 +1650,10 @@ class EpicsFlow(FlowBase):
         text = text.replace("| #4 | merge | | | | | | | | | | #1 |", "| #4 | merge | | | | | | | | | | #5 |")  # V12
         self.fake.label("question")  # V10: on GitHub, not in the scheme, not in the Labels table
         text = text.replace("| keep | dependencies | | 0 |", "| keep | dependencies | | 0 |\n| delete | needs:filipe | | 0 |")
-        text = text.replace("| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | roadmap | |",
-                            "| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | ../../secret.md | |")  # V15
+        text = text.replace("| #1 | keep | | accounts | fix | Med | Sm | | v0.2.0 Accounts live | | | | roadmap | |",
+                            "| #1 | keep | | accounts | fix | Med | Sm | | v0.2.0 Accounts live | | | | ../../secret.md | |")  # V15
         for title in ("Two", "Three", "Four"):  # V9
-            text = text.replace("| create | v0.1 Prototype |", f"| create | {title} | | open | | x |\n| create | v0.1 Prototype |", 1)
+            text = text.replace("| create | v0.1.0 Prototype |", f"| create | {title} | | open | | x |\n| create | v0.1.0 Prototype |", 1)
         plan.write_text(text)
         self.fake.gi[8]["title"] = "P1-01: Deploy pipeline"  # V14: a legacy ID on two issues
         self.fake.gi[2]["title"] = "Fix-12: Reset password"  # W4: ID-shaped, not in the old roadmap
@@ -1665,7 +1665,7 @@ class EpicsFlow(FlowBase):
             self.assertIn(rule, report)
         for rule in ("V3 coverage: #5 has no row", "V4 action: #2", "V6 values: #8", "V9 horizon",
                      "V10 labels: 'question' is neither", "V12 links: #4 merges into #5",
-                     "V10 labels: 'needs:filipe' is a scheme label", "V15 bodies: #1 Body file '../../secret.md'"):
+                     "V10 labels: 'needs:filipe' is a scheme label", "V15 bodies: #1 Body file must be docs/history/issue-bodies/1.md, not '../../secret.md'"):
             self.assertIn(rule, report)
         self.assertEqual(self.fake.rest_writes(), [])
 
@@ -1681,9 +1681,9 @@ class EpicsFlow(FlowBase):
 
     def epic_repo(self):
         g = self.fake
-        for name in cl.scheme_labels(["accounts"], ["deploy"]):
+        for name in cl.scheme_labels(["accounts"], ["deploy", "agent-ci"]):
             g.label(name)
-        m = g.milestone("Accounts live")
+        m = g.milestone("v0.2.0 Accounts live")
         g.add(1, "DEM-1: Accounts", labels=["epic", "epic:accounts"], body="docs/epics/accounts.md")
         g.add(2, "DEM-2: Signup", labels=["epic:accounts", "type:planned", "risk:Med", "size:Sm"], milestone=m, parent=1)
         g.add(3, "DEM-3: Reset", labels=["epic:accounts", "type:planned", "risk:Lo", "size:Sm"], milestone=m, parent=1)
@@ -1694,7 +1694,7 @@ class EpicsFlow(FlowBase):
         out = self.run_cli("start", "--issue", "dem-2", "--title", "Signup", "--kind", "feat", "--risk", "Med",
                            "--size", "Sm")
         self.assertIn("Framework: epics", out)
-        self.assertIn("GitHub issue: #2 (open) · epic #1 accounts · milestone Accounts live", out)
+        self.assertIn("GitHub issue: #2 (open) · epic #1 accounts · milestone v0.2.0 Accounts live", out)
         self.assertIn('PR body: "Closes #2" / "Part of #1"', out)
         notes = Path(re.search(r"PR text: (\S+)", out).group(1))
         notes.write_text("## Summary\n\nSignup.\n\nCloses #2\n\n## Questions and decisions\n\n- plan approved: as proposed\n")
@@ -1728,7 +1728,7 @@ class EpicsFlow(FlowBase):
         body = self.repo.parent / "body.md"
         body.write_text("## Scope\n\nCache decks.\n\n## Acceptance\n\n- works offline\n")
         args = ("issues", "--new", "Cache decks", "--epic", "accounts", "--type", "planned", "--risk", "Hi",
-                "--size", "Md", "--hi", "deploy", "--milestone", "Accounts live", "--blocked-by", "2",
+                "--size", "Md", "--hi", "deploy", "--milestone", "v0.2.0 Accounts live", "--blocked-by", "2",
                 "--body-file", str(body))
         self.assertIn("run again with --yes", self.run_cli(*args))
         self.assertEqual(g.rest_writes(), [])
@@ -1751,11 +1751,277 @@ class EpicsFlow(FlowBase):
     def test_milestone_prints_notes_draft_and_checklist(self):
         self.epic_repo()
         self.fake.gi[3]["state"] = "CLOSED"
-        out = self.run_cli("milestone", "Accounts live")
-        self.assertIn("Accounts live (open): 1 closed issue, 1 open: #2", out)
+        out = self.run_cli("milestone", "v0.2.0 Accounts live")
+        self.assertIn("v0.2.0 Accounts live (open): 1 closed issue, 1 open: #2", out)
         self.assertIn("### planned\n\n- Reset (#3)", out)
         self.assertIn("Release notes draft for CHANGELOG.md (English)", out)
-        self.assertIn("## Milestone close: Accounts live", out)
+        self.assertIn("## Milestone close: v0.2.0 Accounts live", out)
+
+
+PEDSLETTER_BODY = """Roadmap issue **F3-04** (phase 5). Source of scope and acceptance: [`ROADMAP.md`](https://x/ROADMAP.md); if the two differ, the roadmap wins.
+
+| Field | Detail |
+| --- | --- |
+| Expected Risk | Med |
+| Expected Size | Sm |
+| Depends on | F5-02 |
+
+## Acceptance
+
+- [ ] Merge blocked with a score below 95, except for the SEO category.
+- [ ] Keeps its ID."""
+
+ACONTA_BODY = """Roadmap issue **P2-12** — [Phase 2](https://x/ROADMAP.md#phase-2). `ROADMAP.md` is the source of truth; this issue mirrors it.
+
+| Attribute | Detail |
+| --- | --- |
+| Category | Operations |
+| Depends on | P1-07 (#68) |
+| Expected/Seen Risk | Hi/- |
+| Expected/Seen Size | Sm/- |
+| Roadmap status | `proposed` |
+
+## Comment
+
+MVP cut; Enhancements no longer block it (2026-11-26)"""
+
+ODP_BODY = """Roadmap issue **P10-03** — Phase 10 — Table contracts.
+
+| Roadmap column | P10-03 |
+| --- | --- |
+| Depends on | P10-01, P10-02 |
+| Status | Not started |
+
+## Acceptance
+
+The BCB SGS source contract is [ODCS v3.2.0](https://abs.example/odcs) and an adapter reads it.
+
+Source of truth: [`ROADMAP.md`](https://x/ROADMAP.md). Follow `AGENTS.md` and the `issue-cycle` skill."""
+
+HUB_BODY = """Roadmap item **I-28** (phase 5) from [`ROADMAP.md`](../blob/main/ROADMAP.md).
+
+| Rating | Expected |
+| --- | --- |
+| Risk | Med |
+| Size | Sm |
+
+**Depends on:** I-18
+
+## Acceptance
+
+After the release: unpublish the GitHub Pages site and archive the repository.
+
+_`ROADMAP.md` is the source of truth; this issue tracks the work and holds Filipe's answers._"""
+
+PLANTAO_BODY = """Every shift should have 5 patients.
+
+| Rating | Expected |
+| --- | --- |
+| Risk | Hi |
+| Size | Lg |
+
+**Depends on:** none
+
+Backlog row: not yet in `docs/ROADMAP.md` (P3-21); add it with the next roadmap update.
+
+| Specialty | Cases |
+| --- | --- |
+| PICU | 7 |
+
+```
+| Risk | Hi |
+Depends on: kept inside code
+```"""
+
+
+class Round2(unittest.TestCase):
+    """Round 2 of the epics framework (decisions-2.md): pure helpers."""
+
+    def test_report_labels_and_the_optional_labels_column(self):
+        self.assertEqual(cl.parse_block(EPICS_AGENTS + "- **Report labels:** gate-drop, release\n")["report_labels"],
+                         ["gate-drop", "release"])
+        self.assertEqual(cl.parse_block(EPICS_AGENTS)["report_labels"], [])
+        plan, errors = cl.parse_plan(PLAN)
+        self.assertEqual((errors, plan["issues"][0]["Labels"], plan["header"]["report_labels"]), ([], "", []))
+        wide = re.sub(r"(\| Comment \|)\n(\| --- .*\|)\n", r"\1 Labels |\n\2 --- |\n", PLAN)
+        wide = wide.replace("| Closed with no PR or commit: keep or not planned? |", "| Closed with no PR or commit: keep or not planned? | needs:filipe |")
+        plan, errors = cl.parse_plan(wide.replace("- **Extra labels:**", "- **Report labels:** gate-drop\n- **Extra labels:**"))
+        self.assertEqual(errors, [])
+        self.assertEqual(plan["issues"][-1]["Labels"], "needs:filipe")
+        self.assertEqual(plan["header"]["report_labels"], ["gate-drop"])
+        _, errors = cl.parse_plan(wide.replace("| Comment | Labels |", "| Comment | Extra |"))
+        self.assertTrue(any("optionally | Labels last" in e for e in errors), errors)
+
+    def test_roadmap_keeps_scope_and_acceptance_apart(self):
+        scope_only = ("| ID | Issue | Scope | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- | --- | --- |\n"
+                      "| P1-14 | #9 | Ten cases<br>with references | Hi/- | Md/- |\n")
+        rec = cl.parse_roadmap(scope_only)["P1-14"]
+        self.assertEqual((rec["scope"], rec.get("criteria"), rec["acceptance"]),
+                         ("Ten cases<br>with references", None, "Ten cases<br>with references"))  # phases fallback kept
+        self.assertEqual(cl.cell_text(rec["scope"]), "Ten cases\nwith references")
+        self.assertEqual(cl.parse_roadmap(ROADMAP)["P1-03"]["criteria"], "Users sign up")
+        self.assertEqual((cl.cell_text("—"), cl.cell_text(" - "), cl.cell_text(None)), ("", "", ""))
+
+    def test_kept_notes_strip_what_went_stale(self):
+        ped = cl.kept_notes(PEDSLETTER_BODY, "## Scope\n\nX\n\n## Acceptance\n\nMerge blocked with a score below 95, "
+                            "except for the SEO category.<br>Keeps its ID.".replace("<br>", "\n"))
+        self.assertEqual(ped, "")  # pointer line, attribute table and duplicated checklist all gone
+        aco = cl.kept_notes(ACONTA_BODY, "## Scope\n\nY\n\n## Acceptance\n\nZ")
+        self.assertEqual(aco, "### Comment\n\nMVP cut; Enhancements no longer block it (2026-11-26)")
+        odp = cl.kept_notes(ODP_BODY, "## Scope\n\nT\n\n## Acceptance\n\nThe BCB SGS source contract is "
+                            "[ODCS v3.2.0](docs/odcs.md) and an adapter reads it.")
+        self.assertEqual(odp, "")  # the same acceptance with another link target counts as the same
+        hub = cl.kept_notes(HUB_BODY, "## Scope\n\nRetire the old site\n\n## Acceptance\n\nSomething new")
+        self.assertEqual(hub, "### Acceptance\n\nAfter the release: unpublish the GitHub Pages site and archive the repository.")
+        pla = cl.kept_notes(PLANTAO_BODY, "## Scope\n\nS\n\n## Acceptance\n\nA")
+        self.assertNotIn("Backlog row", pla)
+        self.assertNotIn("| Risk | Hi |\n| Size", pla)
+        self.assertNotIn("**Depends on:** none", pla)
+        self.assertIn("| PICU | 7 |", pla)  # a table of other facts stays
+        self.assertIn("```\n| Risk | Hi |\nDepends on: kept inside code\n```", pla)  # code is never touched
+        self.assertIn("Every shift should have 5 patients.", pla)
+        topics = ("Roadmap parser tests: each roadmap row must have an ID; cover the blank-row case.\n\n"
+                  "The cache mirrors the upstream feed; keep it in sync. See roadmap page.\n\n"
+                  "The roadmap page wins over the old one in search results.")
+        self.assertEqual(cl.kept_notes(topics, "## Scope\n\nS"), topics)  # notes about a roadmap stay
+        self.assertEqual(cl.kept_notes("## Details\n\n### A\n\n### B\n\n## Kept\n\ntext", "## Scope\n\nS"),
+                         "### Kept\n\ntext")  # a heading with only empty subheadings goes too
+        self.assertEqual(cl.dropped_depends(HUB_BODY + "\n**Depends on:** none\n**Depends on:** none (new cases declare it)\n- Depends on the design review"),
+                         ["I-18", "the design review"])
+        self.assertEqual(cl.dropped_depends(PEDSLETTER_BODY + "\n```\nDepends on: code\n```"), ["F5-02"])
+        self.assertEqual(cl.kept_notes("## Scope\n\nold\n\n# Title\n\n#### Deep\n\nx\n\n## Empty\n", "## Scope\n\nnew"),
+                         "### Scope\n\nold\n\n## Title\n\n##### Deep\n\nx")
+
+    def test_release_targets(self):
+        self.assertEqual(cl.release_targets(cl.parse_block(EPICS_AGENTS)), [("CHANGELOG.md", "English")])
+        self.assertEqual(cl.release_targets(cl.parse_block(EPICS_AGENTS + "- **Release notes:** src/data/changelog.js, pt-BR\n")),
+                         [("CHANGELOG.md", "English"), ("src/data/changelog.js", "pt-BR")])
+        self.assertEqual(cl.release_targets(cl.parse_block(EPICS_AGENTS + "- **Release notes:** CHANGELOG.md, English\n")),
+                         [("CHANGELOG.md", "English")])
+
+    def test_start_says_when_acceptance_is_still_to_be_written(self):
+        issue = {"number": 9, "parent": 1, "parent_subs": [(9, "OPEN"), (10, "OPEN")], "labels": ["epic:a"],
+                 "state": "OPEN", "milestone": None, "parent_state": "OPEN",
+                 "body": f"## Scope\n\nx\n\n## Acceptance\n\n{cl.ACCEPTANCE_TODO}"}
+        self.assertTrue(any(x.startswith("Acceptance: \"To be written") for x in cl.epic_lines(issue)[0]))
+        issue["body"] = "## Scope\n\nx\n\n## Acceptance\n\n- done"
+        self.assertFalse(any(x.startswith("Acceptance:") for x in cl.epic_lines(issue)[0]))
+
+
+class Round2Drift(EpicsDrift):
+    def test_report_labels_milestone_names_and_shared_areas(self):
+        gh, roadmap = clean_state()
+        gh.add(6, "Gate drop 2026-12-01", labels=["gate-drop"])  # automation's issue: no epic, type, row
+        self.block = cl.parse_block(EPICS_AGENTS + "- **Report labels:** gate-drop\n")
+        self.assertEqual(self.drift(gh, roadmap), {})
+        self.block = cl.parse_block(EPICS_AGENTS)
+        found = self.drift(gh, roadmap)
+        for key in ("D2", "D3", "D4", "D5", "D6", "D9", "D11", "D15"):
+            self.assertIn(key, found, key)
+        gh, roadmap = clean_state()
+        old = gh.milestone("v0.1", state="CLOSED")  # emptied old milestone: keeps its title
+        self.assertEqual(self.drift(gh, roadmap), {})
+        gh.gi[4]["milestone"] = old  # now it holds a closed issue
+        roadmap = roadmap.replace("| fix | v0.2.0 Accounts live |", "| fix | v0.1 |")
+        self.assertEqual(self.drift(gh, roadmap)["D16"], [["v0.1", "not named vX.Y.Z <value delivered>"]])
+        gh.milestone("Next thing")  # open, empty, unversioned
+        self.assertIn(["Next thing", "not named vX.Y.Z <value delivered>"], self.drift(gh, roadmap)["D16"])
+        self.block = cl.parse_block(EPICS_AGENTS.replace("deploy, agent-ci", "deploy-release, deploy"))
+        gh, roadmap = clean_state()
+        self.assertEqual(self.drift(gh, roadmap)["D7"], [["block", "Hi areas lack agent-ci (every project has it)"],
+                                                         ["block", "Hi area deploy-release has the shared name deploy"]])
+
+
+ROUND2_WIDE = re.compile(r"(\| Comment \|)\n(\| --- .*\|)\n")
+
+
+class Round2Migrate(EpicsFlow):
+    def widen(self, plan):
+        text = ROUND2_WIDE.sub(r"\1 Labels |\n\2 --- |\n", plan.read_text())
+        return text
+
+    def test_labels_column_sets_needs_filipe_and_blocked(self):
+        plan = self.seed_migration()
+        self.fake.gi[8]["labels"].append("needs:filipe")  # an answered flag: its row is later now
+        self.fake.gi[1]["labels"].append("needs:filipe")
+        text = self.widen(plan)
+        text = text.replace("| #8 | later | | ops | infrastructure | Hi | Md | deploy | - | #1 | | | roadmap | |",
+                            "| #8 | later | | ops | infrastructure | Hi | Md | deploy | - | #1 | | | roadmap | | - |")
+        text = text.replace("| #1 | keep | | accounts | fix | Med | Sm | | v0.2.0 Accounts live | | | | roadmap | |",
+                            "| #1 | keep | | accounts | fix | Med | Sm | | v0.2.0 Accounts live | | | | roadmap | Waits on the bank's API key | blocked |")
+        text = text.replace("| Closed with no PR or commit: keep or not planned? |",
+                            "| Closed with no PR or commit: keep or not planned? | needs:filipe |")
+        plan.write_text(text)
+        self.run_cli("migrate", "--plan", str(plan), "--yes")
+        g = self.fake.gi
+        self.assertNotIn("needs:filipe", g[8]["labels"])
+        self.assertEqual(("blocked" in g[1]["labels"], "needs:filipe" in g[1]["labels"]), (True, False))
+        self.assertTrue(any(c.startswith("Waits on the bank's API key") for c in g[1]["comments"]))
+        self.assertEqual(g[6]["labels"].count("needs:filipe"), 1)
+        self.assertIn("nothing to do", self.run_cli("migrate", "--plan", str(plan)))
+        g[3]["labels"].append("blocked")  # blank cell: left alone
+        self.assertIn("nothing to do", self.run_cli("migrate", "--plan", str(plan)))
+
+    def test_round2_validation(self):
+        plan = self.seed_migration()
+        text = self.widen(plan).replace("- **Hi areas:** deploy, agent-ci", "- **Hi areas:** deploy, legal-text, data-exposure")
+        text = text.replace("| Closed with no PR or commit: keep or not planned? |", "| Closed with no PR or commit: keep or not planned? | - |")
+        text = text.replace("| #5 | not-planned | | | | | | | | | | | | Obsolete: replaced by #1 |",
+                            "| #5 | not-planned | | | | | | | | | | | | Obsolete: replaced by #1 | wontfix |")
+        text = text.replace("| #8 | later | | ops | infrastructure | Hi | Md | deploy | - | #1 | | | roadmap | |",
+                            "| #8 | later | | ops | infrastructure | Hi | Md | deploy | - | #1 | | | roadmap | | blocked |")
+        text = text.replace("| rename | Phase 1 | v0.2.0 Accounts live |", "| rename | Phase 1 | Accounts live |")
+        text = text.replace("| create | v0.1.0 Prototype | | closed | | First build |",
+                            "| create | v0.1.0 Prototype | | closed | | First build |\n| create | v0.0.9 Nothing | | closed | | x |")
+        text = text.replace("| #3 | completed |", "| #9 | flag | | | | | | | | | | | | gone |\n| #3 | completed |")
+        plan.write_text(text)
+        self.fake.add(10, "Release 0.2.0", labels=["release"])  # automation's issue, no row
+        self.fake.label("release")
+        report = self.run_failing("migrate", "--plan", str(plan))
+        for rule in ("V1 header: Hi areas must include agent-ci", "V1 header: Hi area legal-text has the shared name legal",
+                     "W5 Hi area data-exposure", "V6 values: #6 is a flag; its Labels keep needs:filipe",
+                     "V6 values: #5 Labels takes needs:filipe, blocked or -, not wontfix",
+                     "V13 comments: #8 adds blocked", "V8 milestone: 'Accounts live' must be named vX.Y.Z",
+                     "V8 milestone: closed 'v0.0.9 Nothing' holds no issue", "V3 coverage: #10 has no row",
+                     "V10 labels: 'release' is neither"):
+            self.assertIn(rule, report)
+        plan.write_text(plan.read_text().replace("- **Extra labels:**", "- **Report labels:** release\n- **Extra labels:**"))
+        report = self.run_failing("migrate", "--plan", str(plan))
+        self.assertNotIn("#10", report)
+        self.assertNotIn("'release'", report)
+
+    def test_bodies_placeholder_title_scope_and_show_body(self):
+        plan = self.seed_migration()
+        old = self.repo / "docs" / "history" / "ROADMAP-phases.md"
+        old.write_text(old.read_text().replace("| P1-08 | Deploy pipeline | Hi/- | Md/- | Planned | Deploys on merge |",
+                                               "| P1-08 | Deploy pipeline | Hi/- | Md/- | Planned | — |"))
+        self.fake.gi[1]["body"] = ("Roadmap issue **P1-01**: the roadmap wins.\n\n| Field | Detail |\n| --- | --- |\n"
+                                   "| Expected Risk | Med |\n\nOld notes\n\n## Acceptance\n\n- [ ] Users sign up by email")
+        self.fake.gi[8]["body"] = "**Depends on:** the bank's sandbox"
+        out = self.run_cli("migrate", "--plan", str(plan))
+        self.assertIn("W6 #8 has no Acceptance", out)
+        self.assertNotIn("W7 #8", out)  # its row has Blocked by #1
+        plan.write_text(plan.read_text().replace("| - | #1 | | | roadmap | |", "| - | | | | roadmap | |"))
+        self.assertIn("W7 #8: its old body says Depends on the bank's sandbox", self.run_cli("migrate", "--plan", str(plan)))
+        plan.write_text(plan.read_text().replace("| - | | | | roadmap | |", "| - | #1 | | | roadmap | |"))
+        self.fake.gi[8]["body"] = ""
+        self.assertIn("0 errors", out)
+        body = self.run_cli("migrate", "--plan", str(plan), "--show-body", "8")
+        self.assertEqual(body.strip(), f"## Scope\n\nDeploy pipeline\n\n## Acceptance\n\n{cl.ACCEPTANCE_TODO}\n\n## Notes\n\n"
+                                       "Scope moved from `docs/history/ROADMAP-phases.md` at the epics migration.")
+        body = self.run_cli("migrate", "--plan", str(plan), "--show-body", "1")
+        self.assertEqual(body.strip(), "## Scope\n\nSignup\n\n## Acceptance\n\nUsers sign up by email\n\n## Notes\n\nOld notes")
+        self.assertIn("keeps its body", self.run_cli("migrate", "--plan", str(plan), "--show-body", "4"))
+        self.assertEqual(self.fake.rest_writes(), [])
+        self.assertIn("read-only", self.run_failing("migrate", "--plan", str(plan), "--show-body", "1", "--yes"))
+        bodies = self.repo / "docs" / "history" / "issue-bodies"
+        bodies.mkdir()
+        (bodies / "8.md").write_text("## Scope\n\nShip on merge\n\n## Acceptance\n\n- a deploy per merge\n")
+        plan.write_text(plan.read_text().replace("| - | #1 | | | roadmap | |", "| - | #1 | | | docs/history/issue-bodies/8.md | |"))
+        self.assertIn("## Scope\n\nShip on merge", self.run_cli("migrate", "--plan", str(plan), "--show-body", "8"))
+        plan.write_text(plan.read_text().replace("docs/history/issue-bodies/8.md", "docs/history/epics-bodies/8.md"))
+        self.assertIn("V15 bodies: #8 Body file must be docs/history/issue-bodies/8.md",
+                      self.run_failing("migrate", "--plan", str(plan)))
 
 
 class Dump(FlowBase):
