@@ -649,7 +649,8 @@ KINDS = {"feat", "fix", "docs", "chore", "refactor", "test", "ci", "build", "per
          "content", "deps"}
 BRANCH_KINDS = {"brand": "content", "dependabot": "deps"}
 ISSUE_RE = r"(?:[A-Za-z]{1,4}\d{0,2}-\d{1,5}|\d{1,2}\.\d{1,2})"  # PLT-57 (epics) or legacy P1-03, 7.2
-NOT_ISSUES = {"ADR", "DP", "D", "RFC", "CVE", "GH", "PR"}
+NOT_ISSUES = {"ADR", "DP", "D", "RFC", "CVE", "GH", "PR", "UTF", "SHA", "HTTP", "ISO", "NODE", "GPT", "WEB", "TLS",
+              "SSL", "IPV", "CSS", "HTML", "ES", "PY", "PG", "WIP"}
 
 
 def norm_issue(token: str | None) -> str | None:
@@ -1185,7 +1186,9 @@ def cmd_issues(args) -> None:
         die("run inside the project's checkout", 2)
     block = read_block(info[2])
     if block["framework"] == "none":
-        print(f"{project['name']}: Framework none" + ("" if block.get("framework_raw") else " (no Framework line)")
+        print(f"{project['name']}: Framework none" + (" (no Framework line)" if not block.get("framework_raw") else
+                                                      f" (unknown value {block['framework_raw']!r}; fix the line)"
+                                                      if block.get("framework_invalid") else "")
               + ": no roadmap or GitHub-issue rules to check")
         return
     if block["framework"] == "epics":
@@ -1283,7 +1286,9 @@ def parse_block(text: str) -> dict:
     framework = (block_line(text, "Framework") or "").replace("`", "").strip().split(" ")[0].strip(".,;").lower()
     prefix = re.match(r"`?([A-Z]{2,4})\b", block_line(text, "ID prefix") or "")
     notes = split_list(block_line(text, "Release notes"))
+    raw = block_line(text, "Framework")
     return {"framework": framework if framework in FRAMEWORKS else "none",
+            "framework_invalid": bool(raw) and framework not in FRAMEWORKS,
             "framework_raw": block_line(text, "Framework"),
             "prefix": prefix.group(1) if prefix else None,
             "hi_areas": [a for a in split_list(block_line(text, "Hi areas")) if SLUG.match(a)],
@@ -1925,16 +1930,17 @@ def refs(cell: str) -> list[int | None]:
     return [issue_ref(x) for x in (cell or "").split(",") if x.strip() and x.strip() != "-"]
 
 
-def desired_title(issue: dict, text: str, prefix: str) -> str:
-    """"<ID>: <text>": the ID already in the title stays (a legacy one without its colon gets one); a title
-    with none gets <prefix>-<number>. Blank text keeps the current text."""
+def desired_title(issue: dict, text: str, prefix: str, known: set | frozenset = frozenset()) -> str:
+    """"<ID>: <text>": the ID already in the title stays; a legacy ID without its colon gets one when the old
+    roadmap knows it (so "Node-18 upgrade" is not read as an ID); any other title gets <prefix>-<number>.
+    Blank text keeps the current text."""
     cur = issue["title"].strip()
     m = GH_TITLE_ID.match(cur)
     if m and norm_issue(m.group(1)):
         iid, rest = norm_issue(m.group(1)), cur[m.end():].strip()
     else:
         m = re.match(rf"^\s*({ISSUE_RE})\s+(?=\S)", cur)
-        if m and norm_issue(m.group(1)):
+        if m and norm_issue(m.group(1)) in known:
             iid, rest = norm_issue(m.group(1)), cur[m.end():].strip()
         else:
             iid, rest = f"{prefix}-{issue['number']}", cur
@@ -1988,6 +1994,11 @@ class Migration:
         nums |= {i["number"] for i in self.state["issues"] if "epic" in i["labels"]
                  and any(x.startswith("epic:") and x[5:] in self.slugs for x in i["labels"])}
         return nums
+
+    def body_path(self, cell: str) -> Path | None:
+        """A Body file inside the checkout; None for a path that leaves it (its text would go to GitHub)."""
+        path = (self.top / cell).resolve()
+        return path if path.is_relative_to(self.top.resolve()) else None
 
     def commit_exists(self, sha: str) -> bool:
         return git(self.top, "cat-file", "-e", f"{sha}^{{commit}}") is not None
@@ -2067,6 +2078,8 @@ class Migration:
                 e.append(f"V10 labels: action {r['Action']!r} for {name!r}")
             if act == "keep" and name.lower() not in extra:
                 e.append(f"V10 labels: keep {name!r} needs it in Extra labels")
+            if act in ("rename", "delete") and name.lower() in scheme:
+                e.append(f"V10 labels: {name!r} is a scheme label; it cannot be renamed or deleted")
             if act == "rename" and (r["New name"] or "").lower() not in scheme | extra:
                 e.append(f"V10 labels: rename {name!r} must target a scheme or Extra label, not {r['New name']!r}")
         for x in self.state["labels"]:
@@ -2133,8 +2146,8 @@ class Migration:
                     if not rec or not (rec.get("acceptance") or "").strip(" —-"):
                         e.append(f"V15 bodies: {ref} has no Scope or Acceptance in {OLD_ROADMAP}; give a Body file or flag it")
                 elif needs_body and body.lower() != "keep":
-                    f = self.top / body
-                    text = f.read_text(encoding="utf-8") if f.is_file() else ""
+                    f = self.body_path(body)
+                    text = f.read_text(encoding="utf-8") if f and f.is_file() else ""
                     if not (HEADING_SCOPE.search(text) and HEADING_ACCEPTANCE.search(text)):
                         e.append(f"V15 bodies: {ref} Body file {body!r} is missing or lacks ## Scope and ## Acceptance")
             if act == "completed":
@@ -2158,7 +2171,7 @@ class Migration:
                 else:
                     deps.setdefault(n, []).append(b)
             if act not in ("merge", "not-planned"):
-                iid = desired_title(issue, r["Title"], self.prefix).split(":", 1)[0]
+                iid = desired_title(issue, r["Title"], self.prefix, set(self.old_roadmap)).split(":", 1)[0]
                 ids.setdefault(iid, []).append(n)
                 if iid not in old_ids and not iid.startswith(f"{self.prefix}-"):
                     w.append(f"W4 #{n} title starts with {iid!r}, which is not in {OLD_ROADMAP}: a word, not an ID? "
@@ -2288,7 +2301,7 @@ class Migration:
                 ops.append((f"epic {ep['Slug']}: set up once it exists", None))
                 continue
             ops += self.label_ops(issue, {"epic", f"epic:{ep['Slug']}"}, ("risk:", "size:", "type:", "epic:", "hi:"))
-            title = desired_title(issue, ep["Title"], self.prefix)
+            title = desired_title(issue, ep["Title"], self.prefix, set(self.old_roadmap))
             patch = [("title", title)] if issue["title"] != title else []
             doc = EPIC_DOC.format(slug=ep["Slug"])
             if doc not in issue["body"]:
@@ -2307,7 +2320,7 @@ class Migration:
                         f"size:{r['Size']}"} | {f"hi:{a}" for a in split_list(r["Hi"])}
                 ops += self.label_ops(issue, want, RATING_PREFIXES)
                 patch, raw = [], []
-                title = desired_title(issue, r["Title"], self.prefix)
+                title = desired_title(issue, r["Title"], self.prefix, set(self.old_roadmap))
                 if issue["title"] != title:
                     patch.append(("title", title))
                 if act == "later":
@@ -2371,8 +2384,8 @@ class Migration:
                 return None
             head = f"## Scope\n\n{scope if scope and scope != acceptance else rec.get('title') or issue['title']}\n\n## Acceptance\n\n{acceptance}"
         else:
-            f = self.top / choice
-            head = f.read_text(encoding="utf-8").strip() if f.is_file() else ""
+            f = self.body_path(choice)
+            head = f.read_text(encoding="utf-8").strip() if f and f.is_file() else ""
             if not head:
                 return None
         return head + "\n\n## Notes\n\n" + (issue["body"].strip() or f"Scope moved from `{OLD_ROADMAP}` at the epics migration.")
@@ -2383,14 +2396,17 @@ class Migration:
         for r in self.plan["labels"]:
             act, old, new = r["Action"].lower(), r["Label"], r["New name"]
             if act == "rename" and old.lower() in have and new.lower() in have:
-                carrying = [i for i in self.state["issues"] if old in i["labels"] and new not in i["labels"]]
+                carrying = [i for i in self.state["issues"] if old.lower() in [x.lower() for x in i["labels"]]
+                            and new.lower() not in [x.lower() for x in i["labels"]]]
                 for i in carrying:
                     ops.append((f"#{i['number']}: add label {new} (replaces {old})", lambda i=i, new=new: gh_write(
                         self.repo, "POST", f"issues/{i['number']}/labels", [("labels[]", new)])))
-                ops.append((f"delete label {old} (renamed onto existing {new})",
-                            lambda old=old: gh_write(self.repo, "DELETE", f"labels/{qlabel(old)}")))
+                real = have[old.lower()]["name"]
+                ops.append((f"delete label {real} (renamed onto existing {new})",
+                            lambda real=real: gh_write(self.repo, "DELETE", f"labels/{qlabel(real)}")))
             elif act == "delete" and old.lower() in have:
-                ops.append((f"delete label {old}", lambda old=old: gh_write(self.repo, "DELETE", f"labels/{qlabel(old)}")))
+                real = have[old.lower()]["name"]
+                ops.append((f"delete label {real}", lambda real=real: gh_write(self.repo, "DELETE", f"labels/{qlabel(real)}")))
         for x in self.state["labels"]:
             if x["name"].lower().startswith("phase:"):
                 ops.append((f"delete label {x['name']}", lambda x=x: gh_write(self.repo, "DELETE", f"labels/{qlabel(x['name'])}")))
@@ -2489,6 +2505,8 @@ def refuse_git_path(path: Path) -> None:
 
 def export_db(con, out: Path, force: bool) -> None:
     refuse_git_path(out)
+    if out == db_path().expanduser().resolve():
+        die(f"{out} is the live ledger; write the dump elsewhere", 2)
     if out.exists() and not force:
         die(f"{out} exists; pass --force to overwrite it", 2)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -2516,7 +2534,7 @@ def cmd_import(args) -> None:
     refuse_git_path(src_path)
     if not src_path.is_file():
         die(f"{src_path}: no such file", 2)
-    with closing_sqlite(Path(f"file:{src_path}?mode=ro"), uri=True) as src:
+    with closing_sqlite(Path(src_path.as_uri() + "?mode=ro"), uri=True) as src:
         try:
             version = src.execute("PRAGMA user_version").fetchone()[0]
             count = src.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
@@ -2530,16 +2548,24 @@ def cmd_import(args) -> None:
             with closing_sqlite(live) as cur:
                 try:
                     have = cur.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
-                except sqlite3.DatabaseError:
-                    have = 0
+                    what = plural(have, "change")
+                except sqlite3.DatabaseError:  # unreadable: the usual reason to restore, and still kept
+                    have, what = -1, "an unreadable database"
                 if have and not args.replace:
-                    die(f"{live} already has {plural(have, 'change')}; pass --replace to swap it for the dump "
+                    die(f"{live} already holds {what}; pass --replace to swap it for the dump "
                         "(the current file is kept as a .bak copy)", 2)
                 if have:
                     bak = live.with_name(f"{live.name}.bak-{now_utc().strftime('%Y%m%dT%H%M%SZ')}")
-                    with closing_sqlite(bak) as dst:
-                        cur.backup(dst)
+                    if have < 0:  # SQLite cannot read it, so keep its bytes
+                        import shutil
+                        shutil.copy2(live, bak)
+                    else:
+                        with closing_sqlite(bak) as dst:
+                            cur.backup(dst)
                     print(f"kept the current ledger as {bak}")
+            if have < 0:  # its bytes are in the .bak copy; SQLite cannot write over it
+                for path in (live, Path(f"{live}-wal"), Path(f"{live}-shm")):
+                    path.unlink(missing_ok=True)
         with closing_sqlite(live) as dst:
             src.backup(dst)
     connect()  # brings an older dump up to this schema
@@ -3417,7 +3443,9 @@ def cmd_start(args) -> None:
     if issue and norm_issue(issue) and not args.no_sync:  # one roadmap issue, not a phase (P2)
         block = read_block(info[2]) if info else project_block(con, project["name"]) or {"framework": "none"}
         print(f"Framework: {block['framework']}" + (" (no Framework line in the Agent workflow block)"
-                                                     if not block.get("framework_raw") else ""))
+                                                     if not block.get("framework_raw") else
+                                                     f" (unknown value {block['framework_raw']!r}: read as none; "
+                                                     "fix the line)" if block.get("framework_invalid") else ""))
         if block["framework"] == "phases":
             print(github_issue_line(project["repo"], issue))
         elif block["framework"] == "epics":

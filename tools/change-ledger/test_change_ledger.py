@@ -1425,6 +1425,8 @@ class EpicsParsing(unittest.TestCase):
             self.assertEqual(cl.norm_issue(token), want, token)
         self.assertEqual(cl.issue_of("feat: cache decks", "feat/plt-57-cache-decks"), "PLT-57")
         self.assertEqual(cl.issue_of("fix(ODP-1234): grain", None), "ODP-1234")
+        for branch in ("fix/node-18-upgrade", "feat/http-2-support", "feat/iso-8601-dates", "feat/utf-8-names"):
+            self.assertIsNone(cl.issue_of("chore: x", branch), branch)
 
     def test_block_lines_and_the_none_default(self):
         b = cl.parse_block(EPICS_AGENTS + "- **Release notes:** src/data/changelog.js, pt-BR\n")
@@ -1433,6 +1435,8 @@ class EpicsParsing(unittest.TestCase):
         self.assertEqual(cl.parse_block("- **Profile:** solo\n")["framework"], "none")
         self.assertEqual(cl.parse_block("- **Framework:** `phases`\n")["framework"], "phases")
         self.assertEqual(cl.parse_block("- **Framework:** kanban\n")["framework"], "none")
+        self.assertTrue(cl.parse_block("- **Framework:** phase\n")["framework_invalid"])
+        self.assertFalse(cl.parse_block("")["framework_invalid"])
         self.assertEqual(cl.parse_block("- **Hi areas:** Bad Area, ok-one\n")["hi_areas"], ["ok-one"])
         self.assertEqual(cl.parse_block("")["release_notes"], ("CHANGELOG.md", "English"))
 
@@ -1453,7 +1457,8 @@ class EpicsParsing(unittest.TestCase):
         def mk(title):
             return {"number": 4, "title": title}
         self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "", "DEM"), "P1-03: Signup")
-        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM"), "7.2: Export")
+        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM", {"7.2"}), "7.2: Export")  # known legacy ID
+        self.assertEqual(cl.desired_title(mk("Node-18 upgrade"), "", "DEM"), "DEM-4: Node-18 upgrade")  # not an ID
         self.assertEqual(cl.desired_title(mk("Fix typo"), "", "DEM"), "DEM-4: Fix typo")
         self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "Email signup", "DEM"), "P1-03: Email signup")
 
@@ -1624,12 +1629,16 @@ class EpicsFlow(FlowBase):
         text = text.replace("| #5 | not-planned | | | | | | | | | | | | Obsolete: replaced by #1 |\n", "")  # V3
         text = text.replace("| #4 | merge | | | | | | | | | | #1 |", "| #4 | merge | | | | | | | | | | #5 |")  # V12
         self.fake.label("question")  # V10: on GitHub, not in the scheme, not in the Labels table
+        text = text.replace("| keep | dependencies | | 0 |", "| keep | dependencies | | 0 |\n| delete | needs:filipe | | 0 |")
+        text = text.replace("| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | roadmap | |",
+                            "| #1 | keep | | accounts | fix | Med | Sm | | Accounts live | | | | ../../secret.md | |")  # V15
         for title in ("Two", "Three", "Four"):  # V9
             text = text.replace("| create | v0.1 Prototype |", f"| create | {title} | | open | | x |\n| create | v0.1 Prototype |", 1)
         plan.write_text(text)
         report = self.run_failing("migrate", "--plan", str(plan))
         for rule in ("V3 coverage: #5 has no row", "V4 action: #2", "V6 values: #8", "V9 horizon",
-                     "V10 labels: 'question' is neither", "V12 links: #4 merges into #5"):
+                     "V10 labels: 'question' is neither", "V12 links: #4 merges into #5",
+                     "V10 labels: 'needs:filipe' is a scheme label", "V15 bodies: #1 Body file '../../secret.md'"):
             self.assertIn(rule, report)
         self.assertEqual(self.fake.rest_writes(), [])
 
@@ -1743,6 +1752,19 @@ class Dump(FlowBase):
         self.assertEqual(len(list(Path(os.environ["CHANGE_LEDGER_DB"]).parent.glob("ledger.db.bak-*"))), 1)
         os.environ["CHANGE_LEDGER_DB"] = str(Path(self.tmp.name) / "fresh" / "ledger.db")
         self.assertIn("imported 1 change", self.run_cli("import", str(outside)))  # an empty ledger needs no --replace
+        live = Path(os.environ["CHANGE_LEDGER_DB"])
+        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("export", "--format", "db", "--out", str(live), "--force")  # never over the live ledger
+        for extra in live.parent.glob("ledger.db-*"):
+            extra.unlink()
+        live.write_bytes(b"not a database")  # corrupt: the usual reason to restore
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit):
+            self.run_cli("import", str(outside))
+        self.assertIn("an unreadable database", err.getvalue())
+        self.assertIn("imported 1 change", self.run_cli("import", str(outside), "--replace"))
+        baks = list(live.parent.glob("ledger.db.bak-*"))
+        self.assertEqual([b.read_bytes() for b in baks], [b"not a database"])
 
 
 if __name__ == "__main__":
