@@ -14,6 +14,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
 | `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
 | `claude/settings.fragment.json` | Default model and effort (Opus 5.5 at medium), Opus as the fallback model, Fable at high effort when chosen | Merged into `~/.claude/settings.json` |
+| `tools/skill-export/` | `export_claude_ai.py`, which builds the claude.ai copy of a skill ("Skills in the Claude app") | Run by hand, not linked |
 | `tools/change-ledger/` | `change-ledger`, the local database of changes per project: command, HTML report template, tests | Linked as `~/.local/bin/change-ledger` |
 
 ## Install (Linux or WSL)
@@ -42,6 +43,17 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 | `browser-proof` | Proof that a browser-visible change works: statements, screenshots, passed / failed / untested |
 | `plain-voice` | Second pass over prose a person reads: posts (spoken) and PR text (engineering). Adapted from unslop, MIT. Its `voice/` files hold Filipe's samples and corrections |
 | `linkedin-platform-post` | Portuguese-first LinkedIn posts about data work, with an optional SVG poster |
+
+### Skills in the Claude app
+
+The Claude app (claude.ai, projects, Cowork) keeps its own copy of a skill, and stores only `SKILL.md`. This repo stays the source: change a skill here first, then update the app's copy. Never edit only the app's copy.
+
+`tools/skill-export/export_claude_ai.py skills/<name>` prints the app's `SKILL.md`. Where the app needs other text (no bundled scripts, templates or `voice/` files), the skill marks it with HTML comments, which Claude Code and Codex read as comments:
+
+- `<!-- claude-ai: begin -->` … `<!-- claude-ai: else` … `-->` `<!-- claude-ai: end -->`: the repo text, then the app's text.
+- `<!-- claude-ai: include voice/samples.md -->`: inlines that file as a section, so the app's copy carries it.
+
+Paste the output into the app's skill, or ask Claude in the app to propose the update from it. `plain-voice` and `linkedin-platform-post` use the markers today.
 
 ## Change ledger
 

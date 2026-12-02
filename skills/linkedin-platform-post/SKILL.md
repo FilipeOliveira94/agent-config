@@ -11,9 +11,16 @@ description: >-
 
 # LinkedIn data post
 
+<!-- claude-ai: begin -->
 Personal skill for data-engineering posts: a portfolio project, a career project, a pipeline, or a lesson from one. It lives in agent-config's `skills/` directory, and Claude Code loads it through `~/.claude/skills/linkedin-platform-post/`.
 
 Write new SVG templates in that directory's `templates/` folder. Write PNGs to `/tmp` unless the user names another path. Do not commit generated images into a project repo.
+<!-- claude-ai: else
+Personal skill for data-engineering posts: a portfolio project, a career project, a pipeline, or a lesson from one. Source of truth: `skills/linkedin-platform-post/` in the agent-config repo. This copy is the claude.ai build of it; change the repo first, then update this copy.
+
+In the Claude app this skill has no bundled files. Draw new SVGs and render PNGs in the working directory and send them to Filipe. Do not commit generated images into a project repo.
+-->
+<!-- claude-ai: end -->
 
 ## When to run
 
@@ -48,7 +55,12 @@ If docs and an older post disagree, follow the docs. Keep a source the user name
 
 Portuguese first. Plain spoken Brazilian Portuguese, the way you would explain the work to another engineer: full sentences joined the way you would say them, in paragraphs of two to five sentences, telling one story. The first line is a question the reader has asked themselves, a concrete scene, or the result.
 
+<!-- claude-ai: begin -->
 Read Filipe's published posts in `plain-voice`'s `voice/samples.md` before drafting, and match their rhythm. Sentence shape and word choice follow `plain-voice` ("Sounding natural" and the Portuguese section). That skill is the one home for those rules.
+<!-- claude-ai: else
+Read Filipe's published posts in the `plain-voice` skill's "Voice samples" section before drafting, and match their rhythm. Sentence shape and word choice follow `plain-voice` ("Sounding natural" and the Portuguese section). That skill is the one home for those rules.
+-->
+<!-- claude-ai: end -->
 
 Tool names land after the idea is clear, tied to what they did. Skip the status-report shape and the slogan stack.
 
@@ -100,9 +112,14 @@ Draw a poster when the user wants an image, or when the shape is **How it fits**
 
 Draw a new SVG. Do not send the poster through an image generator. Text on the image is English unless the user asks for Portuguese on the card.
 
+<!-- claude-ai: begin -->
 `templates/trace-report-number.svg` is one worked example: a question, sources, storage, processing, a result, and a next band, for one lakehouse story. Its labels belong to that story. It is not the layout. Change layout, palette, canvas size, and which blocks appear. Reuse that file only when the user wants that poster updated, or as a structural reference while drawing a new one.
 
 Save new SVGs as `templates/<short-name>.svg`. Leave older templates in place.
+<!-- claude-ai: else
+There is no fixed layout. Change layout, palette, canvas size, and which blocks appear to fit the story. A typical lakehouse story has a question, sources, storage, processing, a result, and a next band, but use only the blocks the story needs.
+-->
+<!-- claude-ai: end -->
 
 ### Design rules
 
@@ -128,6 +145,7 @@ Use the blocks the story needs. Skip the rest.
 
 ## Render
 
+<!-- claude-ai: begin -->
 From any directory, using the skill directory you loaded:
 
 ```bash
@@ -139,6 +157,12 @@ From any directory, using the skill directory you loaded:
 The script refuses a PNG inside a git checkout. If the user asked for that path, rerun with `ALLOW_IN_REPO=1`. Give the user the PNG path.
 
 After render, read the PNG and fix clipped or overlapping text before showing it.
+<!-- claude-ai: else
+Check what is installed before rendering, in this order: Python `cairosvg` (`python3 -c "import cairosvg, sys; cairosvg.svg2png(url=sys.argv[1], write_to=sys.argv[2])" in.svg out.png`), then `rsvg-convert`, then `inkscape`. Do not install anything. If none is available, deliver the SVG and say it was not rendered.
+
+After rendering, read the PNG and fix clipped or overlapping text before showing it. Send the PNG to Filipe.
+-->
+<!-- claude-ai: end -->
 
 ## Before you send
 
