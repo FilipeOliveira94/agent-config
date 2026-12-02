@@ -19,7 +19,7 @@ Filipe's main development flow, in force since 2026-11-24. Every Claude Code ses
 | PO reviewer | `po-reviewer` subagent (Sonnet 5.5) | Checks plans and finished branches against the issue's acceptance criteria, scope and rating. |
 | Code reviewer | `code-reviewer` subagent (Sonnet 5.5) | Checks the finished branch for bugs, security issues and regressions. |
 
-No agent merges, deletes a branch, pushes `main` or deploys. Agents create GitHub issues only as "GitHub issues" below describes, and never close one: the merge does. There are no PO or Reviewer bots, and no fallback to another provider.
+No agent merges, deletes a branch, pushes `main` or deploys. Agents create and update GitHub issues only as the project's framework file describes ("Framework" below; under `epics`: issues, labels, milestones on Filipe's request, sub-issue parents, dependencies and comments; under `phases`: issue creation; under `none`: nothing is required), and never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed: an agent that adds a sub-issue to a closed epic reopens it. There are no PO or Reviewer bots, and no fallback to another provider.
 
 Every project repo must have GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`; the README has the command), so nobody deletes a merged branch by hand. When that branch was the base of another PR, GitHub retargets that PR to the deleted branch's base.
 
@@ -40,18 +40,9 @@ Every issue carries two ratings. Size is how much work it is; Risk is how costly
 | Hi | A mistake is silent or costly: a project hard rule, money math, authorization, secrets or crypto, personal data or LLM egress, deploy or publishing, production data, compliance or legal text, billing |
 
 - The project's "Agent workflow" block says what counts as Hi there.
-- Roadmap issue tables carry two rating columns. Each cell is `expected/seen`: the estimate before the work, then what the work turned out to be.
-  - **Expected/Seen Risk:** `Lo`, `Med` or `Hi`.
-  - **Expected/Seen Size:** `Sm`, `Md` or `Lg`.
-  - A new issue has only the expected half (`Med/-`, `Md/-`); the seen half is added at the end of its phase (`Med/Hi`, `Md/Lg`). An issue closed before ratings existed has only the seen half (`-/Lo`, `-/Sm`). A withdrawn issue has `-/-`.
-  - Example row: `| P1-03 | Create website | ... | Lo/- | Md/- | ... |`.
-- The roadmap changes twice per phase, not in every issue PR: PRs that edit neighbouring roadmap rows conflict with each other. The ledger holds the ratings in between. The two exceptions are in "During the phase".
-  - **Phase start:** the first issue of a phase rates every issue of the phase that has no rating yet, and its PR writes those expected halves into the roadmap.
-  - **During the phase:** issue PRs do not edit roadmap rows (ratings or Status), unless the project turns on per-issue rows (below). A rating given in a plan, a raised rating and the seen rating go to the ledger through `change-ledger finish` (`--risk`, `--size`, `--seen-risk`, `--seen-size`), and the PR text states them. Two exceptions: when Filipe changes an issue's scope in feedback, its PR updates that issue's row in the same commit; and a bug or issue found during the work gets a new row ("GitHub issues"). Existing rows stay untouched either way.
-  - **Phase end:** the PR of the phase's last open issue records its own seen rating first (`change-ledger set --seen-risk … --seen-size …`), then runs `change-ledger roadmap --write`, which fills each empty rating half in the roadmap from the ledger and lists the cells where the two disagree (a raised rating, say) without changing them; that PR also sets the Status of the phase's issues by hand (`roadmap --write` never touches Status). An issue whose PR opens while another issue of the phase is still open is not the last one.
-  - **Per-issue rows (project option):** a project whose "Agent workflow" block has `**Roadmap rows:** per issue` has each issue PR set its own row's Status (that cell of that row only; ratings still go to the ledger). The phase-end PR then sets Status only on rows that do not have it yet. `change-ledger roadmap --write` fills only empty rating halves and never touches Status. Without the line, or with `phase`, the rules above hold.
+- Where the roadmap records ratings and when it changes is the framework's rule ("Framework" below): at phase start and end under `phases`, at milestone start and end under `epics`. Between those, the ledger holds the ratings (`change-ledger finish --risk --size --seen-risk --seen-size`).
 - A roadmap row or an issue's acceptance answers the plan checklist in `issue-cycle` step 1 where an item applies, so the plan can answer it from there.
-- Until a roadmap has these columns, the plan and the PR state the rating.
+- Until a project records ratings (or under `none`), the plan and the PR state the rating.
 - Raise a rating when planning shows more work or risk, and say why. Never lower one without Filipe.
 - State the rating, expected and seen, in the PR.
 
@@ -85,15 +76,19 @@ Every change (a PR, or work meant to become one) has a row in the change ledger:
 - `sync` (and so `start` and `finish`) also copies each change's token totals from Claude Code's local transcripts before `cleanupPeriodDays` deletes them; `show` and `stats` report them. Counts only, never transcript text, and nothing leaves the machine.
 - Applying a lesson is a separate change that Filipe approves. Then run `change-ledger lesson --applied <N> --in <repo#PR>`.
 
-## GitHub issues
+## Framework
 
-Every roadmap issue that is not done (Status Delivered, Verified or Withdrawn) has one GitHub issue in the project's repo, titled `<ID>: <title>`, so `P1-03: Account signup`. That title prefix is the whole mapping; the roadmap needs no column for it, though a row may link its ID to the issue. The roadmap stays the source of truth for scope, rating and status. The issue tracks the work and holds Filipe's answers. This applies to every repo with a `ROADMAP.md` or `docs/ROADMAP.md`. The command is `change-ledger issues`, run in the repo's checkout; it only touches that checkout's own `origin` repo.
+Each project's "Agent workflow" block names the project-management framework that its roadmap and GitHub issues follow:
 
-- **Project start:** once the roadmap is on `main`, run `change-ledger issues --create`. It is a dry run: it prints the repo, its visibility and each issue it would make. Show Filipe that list, and pass `--yes` only on his yes. Issues get `phase:<prefix>`, `risk:<expected>` and `size:<expected>` labels when they are created; nobody keeps the labels in step with later ratings.
-- **A bug or issue found during the work:** add its row, with the expected rating (`Med/-`, `Sm/-`), to its phase's table in the same PR. Create its issue in the same command as the commit, naming that one ID: `git commit … && change-ledger issues --create <ID> --yes`. Never run `--create --yes` without IDs mid-work: that is the project-start backfill, which waits for Filipe. Then list it under "Questions and decisions" as `- new issue: <ID> #<N>: <how it was found>`. A row like this is not the current issue's scope: the current PR does not fix it unless the acceptance needs it.
-- **Closing:** the PR body has `Closes #<N>` for each issue the PR completes, and `Refs #<N>` for one it only advances. GitHub closes the issue when Filipe merges into the default branch. A stacked PR closes nothing until it is retargeted to `main`. `start` prints the issue's number. `finish` fails, and records nothing, when the change's issue has a GitHub issue and the PR text has no `Closes #<N>` or `Refs #<N>` for it (`Fixes` and `Resolves` count as `Closes`). It fails too when it cannot confirm the issue: a failed lookup, or `--no-sync`. A PR that deliberately links no issue (a planning or docs PR filed under the ID) passes `--no-issue-link "<why>"` and says why in the PR text.
-- **Drift:** `change-ledger issues` reports rows with no issue, issues still open after their row was done or their change merged, issues with no row, and IDs with two issues. Run it at a phase's start and end, next to `change-ledger roadmap`. Fix what it finds in that phase PR, or report it to Filipe; closing a stale issue is his.
-- **Existing repos:** a one-time backfill of the rows not done, one repo at a time, each on Filipe's yes to its dry run. Done rows get no issue.
+| Framework | Rules |
+| --- | --- |
+| `epics` | `claude/frameworks/epics.md`: epics as GitHub issues with sub-issues, `<PREFIX>-<number>` IDs, the label scheme, value-named milestones (at most 3 open), milestone start and end. A project moves to it with `claude/frameworks/epics-migration.md`. |
+| `phases` | `claude/frameworks/phases.md`: the phase roadmap, phase start and end, one GitHub issue per roadmap row. |
+| `none` | No roadmap or GitHub-issue rules. Ratings still go to the ledger and the PR; `change-ledger finish` asks for no issue link. |
+
+- The line is `**Framework:** epics`, `phases` or `none`. A block without it is `none`.
+- Where this file or `issue-cycle` says "the framework", it means the file of the project's framework. `change-ledger start` prints the framework it read.
+- A bug or issue found during the work is recorded as the framework says (a roadmap row and a GitHub issue under `phases` and `epics`), with a `- new issue: <ID> #<N>: <how it was found>` line under "Questions and decisions". It is not the current PR's scope unless the acceptance needs it.
 
 ## Reviewers
 

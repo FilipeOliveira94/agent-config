@@ -26,7 +26,7 @@ Between the two, keep the PR text in the file `start` printed. Under its "Questi
   - BLOCK and CHANGES NEEDED count as blocking rounds. A reviewer that answers in other words, such as ACCEPT WITH NOTES or REJECT, is still read (as APPROVED or CHANGES NEEDED), but write the defined word.
 - Each change he asks for after the PR opened, in review or in the thread: `- feedback: <what he asked>`.
 - Each commit you push after the PR opened that he did not ask for (a missed step, a fix you found, a late review round): a `- lesson for …` line on what would have caught it before the PR opened. A merge of `main` into the branch needs no line.
-- Each bug or issue found during the work that got a roadmap row and a GitHub issue ("GitHub issues" in `workflow.md`): `- new issue: <ID> #<N>: <how it was found>`.
+- Each bug or issue found during the work that got a roadmap row and a GitHub issue (as the project's framework says, "Framework" in `workflow.md`): `- new issue: <ID> #<N>: <how it was found>`.
 - When a question, a feedback round or a second review round could have been avoided: `- lesson for <AGENTS.md, workflow.md, the issue, a test, CI>: <what would have prevented it>`.
 
 The section is published with the PR, so Filipe sees it in review. Never put secrets or personal data in it.
@@ -60,11 +60,14 @@ Answer, one line each in the plan, every item that applies; leave the others out
 
 When the roadmap has no rating, the plan gives one, and `finish` records it with `--risk` and `--size`. A rating raised along the way also gets `--rating-note "<why>"`.
 
-The roadmap changes only at a phase's start and end ("Size and risk" in `workflow.md`):
-- The first issue of a phase: the plan rates every issue of the phase that has no rating, and the PR writes those expected halves into the roadmap.
-- The phase's last open issue: before the PR, record its seen rating with `change-ledger set --seen-risk <…> --seen-size <…>`, then run `change-ledger roadmap --write` and set the Status of the phase's issues; the plan says so.
-- Any other issue: the PR leaves the roadmap alone, unless Filipe changes the issue's scope in feedback; then update its row in the same commit.
-- A project whose "Agent workflow" block has `**Roadmap rows:** per issue`: every issue PR also sets its own row's Status, and nothing else in the roadmap; the phase-end PR sets Status only on rows that lack it.
+The roadmap rules depend on the project's framework, which `start` prints ("Framework" in `workflow.md`):
+- **`phases`** (`claude/frameworks/phases.md`): the roadmap changes only at a phase's start and end.
+  - The first issue of a phase: the plan rates every issue of the phase that has no rating, and the PR writes those expected halves into the roadmap.
+  - The phase's last open issue: before the PR, record its seen rating with `change-ledger set --seen-risk <…> --seen-size <…>`, then run `change-ledger roadmap --write` and set the Status of the phase's issues; the plan says so.
+  - Any other issue: the PR leaves the roadmap alone, unless Filipe changes the issue's scope in feedback; then update its row in the same commit.
+  - A project whose "Agent workflow" block has `**Roadmap rows:** per issue`: every issue PR also sets its own row's Status, and nothing else in the roadmap; the phase-end PR sets Status only on rows that lack it.
+- **`epics`** (`claude/frameworks/epics.md`): the same rules at milestone start and end. The scope and acceptance are in the GitHub issue body, not the roadmap. `start` prints `Milestone start` or `Milestone end` when this issue is one; at milestone end the plan also covers the release notes and the milestone-close checklist (`change-ledger milestone` prints both). A rating the plan raises also updates the issue's `risk:` or `size:` label.
+- **`none`**: no roadmap rules; the plan and the PR state the rating.
 
 When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
 
@@ -85,7 +88,10 @@ Branch from an up-to-date `origin/main`. A thread started with `--worktree origi
 
 Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
 
-A bug or issue found along the way that is not this issue's acceptance: add its row to the roadmap and create its GitHub issue in the same change ("GitHub issues" in `workflow.md`), then add its `- new issue:` line. Do not fix it in this PR unless the acceptance needs it.
+A bug or issue found along the way that is not this issue's acceptance: record it as the framework says, then add its `- new issue:` line. Do not fix it in this PR unless the acceptance needs it.
+- `phases`: add its row to the roadmap and create its GitHub issue in the same change: `git commit … && change-ledger issues --create <ID> --yes`.
+- `epics`: create it with its epic, type, rating and body in the same command as the commit (`change-ledger issues --new "<title>" --epic <slug> --type <type> --risk <…> --size <…> --body-file <file> --yes`), and add the roadmap row it prints.
+- `none`: say it in the PR text; create an issue only if Filipe asks.
 
 ## 3. Verify
 
@@ -112,11 +118,12 @@ Fix the critical findings and the NOT MET criteria and run the reviewer again. I
 
 Conventional commits, push of the branch and a PR. Write the PR text in the file `start` created, above its "Questions and decisions" section:
 - `## Summary`: what was done and how it meets the acceptance. Its first paragraph becomes the ledger's summary, so make it one or two sentences on what changed and why;
-- the rating (Size and Risk), expected and seen, and whether it changed along the way. `finish --seen-risk --seen-size` records the seen half; the roadmap gets it at the end of the phase;
+- the rating (Size and Risk), expected and seen, and whether it changed along the way. `finish --seen-risk --seen-size` records the seen half; the roadmap gets it at the end of the phase (or milestone);
 - checks and tests run, with the relevant output;
 - each reviewer's final verdict, or which gates were skipped and why;
 - what stays open or was left out;
-- `Closes #<N>` for each GitHub issue the PR completes (the number `start` printed), and `Refs #<N>` for one it only advances. Filipe's merge closes them; no agent closes an issue. Without one of them, `finish` fails and records nothing; a PR that deliberately links no issue passes `--no-issue-link "<why>"` and says why in the text.
+- `Closes #<N>` for each GitHub issue the PR completes (the number `start` printed), and `Refs #<N>` for one it only advances. Filipe's merge closes them; no agent closes an issue. Without one of them, `finish` fails and records nothing; a PR that deliberately links no issue passes `--no-issue-link "<why>"` and says why in the text. Under `none` there is no such check.
+- under `epics`, also `Part of #<epic>`, or `Closes #<epic>` when this is the epic's last open sub-issue: `start` prints the exact lines, and `finish` fails without them. In a T3 thread, link both the issue (`link_issue`) and the PR (`link_pull_request`).
 
 Once the title and body are written, run the `plain-voice` skill (engineering register) over them.
 

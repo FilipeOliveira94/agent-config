@@ -7,6 +7,7 @@ Filipe's agent setup: the dev workflow, reviewer subagents and skills that every
 Language, size and risk, review gates and model policy: `~/.agents/claude/workflow.md` (repo `FilipeOliveira94/agent-config`).
 
 - **Profile:** reviewed
+- **Framework:** none (no roadmap; changes are tracked in the ledger and PRs)
 - **Language:** English for everything
 - **Hi risk here:** what agents are allowed to do (the "No agent merges…" rule, the review gates and the model policy in `claude/workflow.md`, and each reviewer's tools in `claude/agents/`); the default model and effort in `claude/settings.fragment.json`; `install.sh` steps that delete or overwrite files outside the repo (the link prune, the `settings.json` merge); anything that sends local files or data off the machine
 - **Extra reviewers:** none

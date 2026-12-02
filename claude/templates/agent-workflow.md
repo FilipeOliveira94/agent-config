@@ -9,7 +9,12 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Skip review:** `<kinds of PR that skip all gates>`, or "none" (docs-only changes always skip `code-reviewer`)
 - **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless")
 - **Model exceptions:** for example "Fable allowed for P3 parser plans", or "none"
-- **Roadmap rows:** (optional) `phase` (the default: issue PRs leave roadmap rows alone; the phase-end PR sets Status) or `per issue` (each issue PR sets its own row's Status)
+- **Framework:** `epics`, `phases` or `none` (no roadmap or GitHub-issue rules; the default when the line is missing); the rules are in `~/.agents/claude/frameworks/<name>.md`
+- **ID prefix:** (epics) 2–4 capital letters; new IDs are `<prefix>-<issue number>`, for example `PLT-57`
+- **Hi areas:** (epics) the `hi:<area>` slugs, for example `medical-content, deploy-release`; "Hi risk here" describes each
+- **Release notes:** (epics, optional) `<path>, <language>`; default `CHANGELOG.md, English`
+- **Extra labels:** (epics, optional) labels kept outside the scheme, for example `dependencies`
+- **Roadmap rows:** (optional) `phase` (the default: issue PRs leave roadmap rows alone; the phase-end PR, or the milestone-end PR under `epics`, sets Status) or `per issue` (each issue PR sets its own row's Status)
 - **CI docs list:** (optional) the default from "CI" in `workflow.md`, the paths added or removed, or "none" (heavy jobs run on every PR)
 - **Shared resources:** (optional) what parallel worktrees must not share, such as a dev database, a fixed port or a cache folder, and how each one gets its own; or "none"
 
@@ -34,6 +39,14 @@ pedsletter:
 - Extra reviewers: none
 - Skip review: content PRs in src/content/posts/ published by the auto-merge workflow (ADR-003)
 - Model exceptions: none
+
+plantao (epics):
+- Profile: reviewed
+- Framework: epics
+- ID prefix: PLT
+- Hi risk here: medical content (physician review is the v1.0 gate); legal and compliance text (disclaimer, age rating); deploy and release; player data and privacy (once a backend exists); agent and CI rules
+- Hi areas: medical-content, legal-compliance, deploy-release, player-data, agent-ci
+- Release notes: src/data/changelog.js, pt-BR (`npm run changelog` generates CHANGELOG.md)
 
 dra-victoria-laufer:
 - Profile: solo
