@@ -1436,6 +1436,8 @@ class EpicsParsing(unittest.TestCase):
         self.assertEqual(cl.parse_block("- **Framework:** `phases`\n")["framework"], "phases")
         self.assertEqual(cl.parse_block("- **Framework:** kanban\n")["framework"], "none")
         self.assertTrue(cl.parse_block("- **Framework:** phase\n")["framework_invalid"])
+        self.assertIsNone(cl.parse_block("- **ID prefix:** WEB\n")["prefix"])  # a word never read as an ID
+        self.assertTrue(any("WEB is a word" in e for e in cl.parse_plan(PLAN.replace("**Prefix:** DEM", "**Prefix:** WEB"))[1]))
         self.assertFalse(cl.parse_block("")["framework_invalid"])
         self.assertEqual(cl.parse_block("- **Hi areas:** Bad Area, ok-one\n")["hi_areas"], ["ok-one"])
         self.assertEqual(cl.parse_block("")["release_notes"], ("CHANGELOG.md", "English"))
@@ -1763,7 +1765,7 @@ class Dump(FlowBase):
             self.run_cli("import", str(outside))
         self.assertIn("an unreadable database", err.getvalue())
         self.assertIn("imported 1 change", self.run_cli("import", str(outside), "--replace"))
-        baks = list(live.parent.glob("ledger.db.bak-*"))
+        baks = [b for b in live.parent.glob("ledger.db.bak-*") if not b.name.endswith(("-wal", "-shm"))]
         self.assertEqual([b.read_bytes() for b in baks], [b"not a database"])
 
 

@@ -1290,7 +1290,7 @@ def parse_block(text: str) -> dict:
     return {"framework": framework if framework in FRAMEWORKS else "none",
             "framework_invalid": bool(raw) and framework not in FRAMEWORKS,
             "framework_raw": block_line(text, "Framework"),
-            "prefix": prefix.group(1) if prefix else None,
+            "prefix": prefix.group(1) if prefix and prefix.group(1) not in NOT_ISSUES else None,
             "hi_areas": [a for a in split_list(block_line(text, "Hi areas")) if SLUG.match(a)],
             "release_notes": (notes[0], notes[1]) if len(notes) >= 2 else (notes[0], "English") if notes
             else DEFAULT_RELEASE_NOTES,
@@ -1883,6 +1883,8 @@ def parse_plan(text: str) -> tuple[dict, list[str]]:
         errors.append("V1 header: no **Repo:** owner/name")
     if not re.fullmatch(r"[A-Z]{2,4}", header["prefix"]):
         errors.append("V1 header: **Prefix:** must be 2-4 capital letters")
+    elif header["prefix"] in NOT_ISSUES:
+        errors.append(f"V1 header: **Prefix:** {header['prefix']} is a word change-ledger never reads as an ID; pick another")
     if not header["hi_areas"] or any(not SLUG.match(a) for a in header["hi_areas"]):
         errors.append("V1 header: **Hi areas:** must list one or more kebab-case slugs")
     tables: dict[str, list[dict]] = {}
@@ -2549,6 +2551,10 @@ def cmd_import(args) -> None:
                 try:
                     have = cur.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
                     what = plural(have, "change")
+                except sqlite3.OperationalError as err:
+                    if "locked" in str(err) or "busy" in str(err):
+                        die(f"{live} is in use by another change-ledger: try again when it finishes")
+                    have, what = (0, "") if live.stat().st_size == 0 else (-1, "an unreadable database")
                 except sqlite3.DatabaseError:  # unreadable: the usual reason to restore, and still kept
                     have, what = -1, "an unreadable database"
                 if have and not args.replace:
@@ -2558,7 +2564,9 @@ def cmd_import(args) -> None:
                     bak = live.with_name(f"{live.name}.bak-{now_utc().strftime('%Y%m%dT%H%M%SZ')}")
                     if have < 0:  # SQLite cannot read it, so keep its bytes
                         import shutil
-                        shutil.copy2(live, bak)
+                        for suffix in ("", "-wal", "-shm"):  # the WAL may hold transactions not yet in the file
+                            if Path(f"{live}{suffix}").exists():
+                                shutil.copy2(f"{live}{suffix}", f"{bak}{suffix}")
                     else:
                         with closing_sqlite(bak) as dst:
                             cur.backup(dst)

@@ -9,7 +9,7 @@ GitHub holds the work: issues (scope and acceptance), epics (sub-issues), milest
 | Line | Required | Meaning |
 | --- | --- | --- |
 | `**Framework:** epics` | yes | turns this file on |
-| `**ID prefix:** ACO` | yes | 2–4 capital letters; new IDs are `<prefix>-<issue number>` |
+| `**ID prefix:** ACO` | yes | 2–4 capital letters, not a word `change-ledger` ignores as an ID (`WEB`, `HTTP`, `ISO`…); new IDs are `<prefix>-<issue number>` |
 | `**Hi areas:** medical-content, deploy-release` | yes | the project's Hi-risk areas, as `hi:` label slugs; the "Hi risk here" line describes each |
 | `**Release notes:** CHANGELOG.md, English` | no | where milestone release notes go and their language; this is the default |
 | `**Extra labels:** dependencies` | no | labels outside the scheme that the project keeps (for example Dependabot's); any other label is drift |
