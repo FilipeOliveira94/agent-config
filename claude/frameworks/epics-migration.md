@@ -162,6 +162,7 @@ Example rows, one per action:
 | W4 | a title starts with a legacy-shaped ID (`Fix-12:`, `WIP-1:`) that is not in `docs/history/ROADMAP-phases.md`: `migrate` drops it like a legacy ID; if it is a word, give the issue a Title that keeps it |
 | W5 | Hi area `data-exposure`: use `personal-data` when it is about personal data |
 | W6 | `Body: roadmap` on an issue with no Acceptance in the old roadmap: the body gets `To be written when the issue is planned` (informational) |
+| W7 | an issue's old body has a `Depends on` line that the new body drops, and its row's Blocked by is empty: put the dependency in Blocked by, or keep it in a Body file when it is not an issue |
 
 ## Judgment calls
 

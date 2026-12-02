@@ -1880,6 +1880,14 @@ class Round2(unittest.TestCase):
         self.assertIn("| PICU | 7 |", pla)  # a table of other facts stays
         self.assertIn("```\n| Risk | Hi |\nDepends on: kept inside code\n```", pla)  # code is never touched
         self.assertIn("Every shift should have 5 patients.", pla)
+        topics = ("Roadmap parser tests: each roadmap row must have an ID; cover the blank-row case.\n\n"
+                  "The cache mirrors the upstream feed; keep it in sync. See roadmap page.\n\n"
+                  "The roadmap page wins over the old one in search results.")
+        self.assertEqual(cl.kept_notes(topics, "## Scope\n\nS"), topics)  # notes about a roadmap stay
+        self.assertEqual(cl.kept_notes("## Details\n\n### A\n\n### B\n\n## Kept\n\ntext", "## Scope\n\nS"),
+                         "### Kept\n\ntext")  # a heading with only empty subheadings goes too
+        self.assertEqual(cl.dropped_depends(HUB_BODY + "\n**Depends on:** none\n**Depends on:** none (new cases declare it)\n- Depends on the design review"),
+                         ["I-18", "the design review"])
         self.assertEqual(cl.kept_notes("## Scope\n\nold\n\n# Title\n\n#### Deep\n\nx\n\n## Empty\n", "## Scope\n\nnew"),
                          "### Scope\n\nold\n\n## Title\n\n##### Deep\n\nx")
 
@@ -1988,8 +1996,14 @@ class Round2Migrate(EpicsFlow):
                                                "| P1-08 | Deploy pipeline | Hi/- | Md/- | Planned | — |"))
         self.fake.gi[1]["body"] = ("Roadmap issue **P1-01**: the roadmap wins.\n\n| Field | Detail |\n| --- | --- |\n"
                                    "| Expected Risk | Med |\n\nOld notes\n\n## Acceptance\n\n- [ ] Users sign up by email")
+        self.fake.gi[8]["body"] = "**Depends on:** the bank's sandbox"
         out = self.run_cli("migrate", "--plan", str(plan))
         self.assertIn("W6 #8 has no Acceptance", out)
+        self.assertNotIn("W7 #8", out)  # its row has Blocked by #1
+        plan.write_text(plan.read_text().replace("| - | #1 | | | roadmap | |", "| - | | | | roadmap | |"))
+        self.assertIn("W7 #8: its old body says Depends on the bank's sandbox", self.run_cli("migrate", "--plan", str(plan)))
+        plan.write_text(plan.read_text().replace("| - | | | | roadmap | |", "| - | #1 | | | roadmap | |"))
+        self.fake.gi[8]["body"] = ""
         self.assertIn("0 errors", out)
         body = self.run_cli("migrate", "--plan", str(plan), "--show-body", "8")
         self.assertEqual(body.strip(), f"## Scope\n\nDeploy pipeline\n\n## Acceptance\n\n{cl.ACCEPTANCE_TODO}\n\n## Notes\n\n"

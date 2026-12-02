@@ -2044,8 +2044,11 @@ def cell_text(cell: str | None) -> str:
 
 
 # Kept notes (decision 8, round 2): what the old body says that the epics framework made stale.
-STALE_ROADMAP = re.compile(r"roadmap", re.I)
-STALE_WORDS = re.compile(r"source of|\bwins\b|\bmirrors?\b|backlog row|roadmap (?:issue|item|row)", re.I)
+# A pointer line names the roadmap and says it holds the issue: a phrase, or a line that opens with "Roadmap
+# issue …"/"Backlog row …". A note that only talks about a roadmap (a parser, a page) stays.
+STALE_POINTER = re.compile(r"source of (?:truth|scope)|the roadmap wins|this issue mirrors"
+                           r"|^[\s_*>]*(?:roadmap (?:issue|item|row)|backlog row)\b", re.I)
+POINTER_MAX = 400  # longer lines say more than where the scope lives
 DEPENDS_LINE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*depends on\b", re.I)
 MIRROR_FIELDS = {"expected risk", "expected size", "expected/seen risk", "expected/seen size", "risk", "size",
                  "depends on", "status", "roadmap status", "category", "phase", "milestone"}
@@ -2057,6 +2060,21 @@ def plain_words(text: str) -> str:
     """Text without Markdown links, emphasis and code marks, lowercased, spaces collapsed: for comparing."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text or "")
     return re.sub(r"\s+", " ", re.sub(r"[`*_]|- \[[ xX]\]", " ", text)).strip().lower()
+
+
+def is_pointer(line: str) -> bool:
+    return len(line) <= POINTER_MAX and "roadmap" in line.lower() and bool(STALE_POINTER.search(line))
+
+
+def dropped_depends(body: str) -> list[str]:
+    """The `Depends on` values that kept_notes drops, other than "none"."""
+    out = []
+    for line in (body or "").splitlines():
+        if DEPENDS_LINE.match(line):
+            value = strip_md(re.sub(r"(?i)^.*?depends on\b\W*", "", line)).strip(" *_:.")
+            if not re.match(r"(?i)(none\b|n/a\b|-$|—$|$)", value):
+                out.append(value)
+    return out
 
 
 def kept_notes(body: str, head: str) -> str:
@@ -2087,11 +2105,11 @@ def kept_notes(body: str, head: str) -> str:
             i = j
             continue
         i += 1
-        if (STALE_ROADMAP.search(line) and STALE_WORDS.search(line)) or DEPENDS_LINE.match(line):
+        if is_pointer(line) or DEPENDS_LINE.match(line):
             continue
         item = NOTE_ITEM_TEXT.match(line)
         text = plain_words(item.group(1) if item else line)
-        if not MD_HEADING.match(line) and len(text) >= (6 if item else 20) and text in ref:
+        if not MD_HEADING.match(line) and len(text) >= (12 if item else 20) and text in ref:
             continue
         out.append(line)
     # drop headings whose section is now empty, then move the rest one level down
@@ -2107,7 +2125,7 @@ def kept_notes(body: str, head: str) -> str:
                 if nh and len(nh.group(1)) <= len(h.group(1)):
                     break
                 rest.append(nxt)
-            if not any(x.strip() for x in rest):
+            if not any(x.strip() and not MD_HEADING.match(x) for x in rest):  # empty, or only empty subheadings
                 continue
             line = "#" + line if len(h.group(1)) < 6 else line
         kept.append(line)
@@ -2339,6 +2357,9 @@ class Migration:
                 is_file = body.lower() not in ("", "roadmap", "keep")
                 needs_body = issue["state"] == "OPEN" and act != "completed" and not (
                     HEADING_SCOPE.search(issue["body"]) and HEADING_ACCEPTANCE.search(issue["body"]))
+                if needs_body and body.lower() != "keep" and dropped_depends(issue["body"]) and not refs(r["Blocked by"]):
+                    w.append(f"W7 #{n}: its old body says Depends on {'; '.join(dropped_depends(issue['body']))}, which "
+                             "the new body drops; Blocked by is empty (keep it in a Body file if it is not an issue)")
                 if is_file and body != ISSUE_BODIES.format(n=n):
                     e.append(f"V15 bodies: {ref} Body file must be {ISSUE_BODIES.format(n=n)}, not {body!r}")
                 elif needs_body and body.lower() in ("", "roadmap"):
