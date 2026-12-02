@@ -1830,6 +1830,8 @@ def cmd_issues_epics(args, project, info, block: dict) -> None:
         problems.append("--risk and --size are required")
     if (risk == "Hi") != bool(areas) or any(a not in block["hi_areas"] for a in areas):
         problems.append(f"--hi names one or more of {', '.join(block['hi_areas']) or '(no Hi areas)'} exactly when risk is Hi")
+    if (args.milestone or "").strip().lower() == "none":  # --help: none means later work, as no --milestone
+        args.milestone = None
     milestone = next((m for m in state["milestones"] if m["title"] == args.milestone), None) if args.milestone else None
     if args.milestone and not (milestone and milestone["state"] == "OPEN"):
         problems.append(f"no open milestone {args.milestone!r}")
@@ -3360,11 +3362,13 @@ def load_rows(con, project: str | None = None, since: str | None = None) -> list
 RATING_FIELDS = ("exp_risk", "seen_risk", "exp_size", "seen_size")
 
 
-def ledger_ratings(con, project: str | None = None) -> dict[tuple[str, str], dict]:
+def ledger_ratings(con, project: str | None = None,
+                   aliases: dict[str, str] | None = None) -> dict[tuple[str, str], dict]:
     """(project, issue) -> the ledger's rating halves, each from the oldest change that has it.
 
     The oldest change is the issue's own PR; later ones are follow-ups (a fix, "record as verified").
-    Closed and abandoned changes are left out, so a dropped attempt never hides a rating."""
+    Closed and abandoned changes are left out, so a dropped attempt never hides a rating. `aliases`
+    maps a legacy ID to its ID after the epics migration (legacy_aliases), so both count as one issue."""
     query = ("SELECT project, issue, " + ", ".join(RATING_FIELDS) + " FROM changes WHERE issue IS NOT NULL "
              "AND status NOT IN ('closed', 'abandoned')")
     params: list = []
@@ -3373,10 +3377,30 @@ def ledger_ratings(con, project: str | None = None) -> dict[tuple[str, str], dic
         params.append(project)
     out: dict[tuple[str, str], dict] = {}
     for r in con.execute(query + " ORDER BY id", params):
-        rec = out.setdefault((r["project"], r["issue"]), {})
+        rec = out.setdefault((r["project"], (aliases or {}).get(r["issue"], r["issue"])), {})
         for f in RATING_FIELDS:
             if r[f] and f not in rec:
                 rec[f] = r[f]
+    return out
+
+
+ISSUE_LINK = re.compile(r"\]\([^)]*/issues/(\d+)\)")
+
+
+def legacy_aliases(top, prefix: str | None) -> dict[str, str]:
+    """Legacy ID -> `<prefix>-<n>`, read from the old roadmap that the epics migration keeps (OLD_ROADMAP):
+    each row's ID links to its GitHub issue n, and the migration gave issue n the ID <prefix>-<n>.
+    A row with no issue link has no new ID. Empty without a prefix or an old roadmap."""
+    path = Path(top) / OLD_ROADMAP
+    if not prefix or not path.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        cells = table_cells(line)
+        link = ISSUE_LINK.search(cells[0]) if cells else None
+        iid = norm_issue(strip_md(cells[0])) if link else None
+        if iid and iid != f"{prefix}-{link.group(1)}":
+            out.setdefault(iid, f"{prefix}-{link.group(1)}")
     return out
 
 
@@ -4169,7 +4193,9 @@ def cmd_roadmap(args) -> None:
     con = connect()
     project, info = here(con, args.project)
     path, rel = checkout_roadmap(info)
-    ledger = {issue: rec for (proj, issue), rec in ledger_ratings(con, project["name"]).items()}
+    block = read_block(info[2])
+    aliases = legacy_aliases(info[2], block["prefix"]) if block["framework"] == "epics" else {}
+    ledger = {issue: rec for (proj, issue), rec in ledger_ratings(con, project["name"], aliases).items()}
     text, changed, differ = roadmap_updates(path.read_text(), ledger)
     if differ:
         print("Filled in the roadmap and different in the ledger (left as is; fix by hand if the roadmap is wrong):\n")
