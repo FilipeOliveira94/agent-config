@@ -1278,6 +1278,11 @@ class EpicsGh(FakeGh):
         if args[:2] == ["api", "-X"]:
             self.calls.append(args)
             return self.rest(args)
+        search = args[args.index("--search") + 1] if "--search" in args else ""
+        if args[:2] == ["issue", "list"] and search.endswith(" in:comments"):
+            text = search.rsplit(" in:", 1)[0].strip('"')
+            return json.dumps([{"number": i["number"], "title": i["title"], "state": i["state"]}
+                               for i in self.gi.values() if any(text in c for c in i["comments"])])
         if args[:2] == ["issue", "list"] and self.gi:
             self.issues = [{"number": i["number"], "title": i["title"], "state": i["state"], "labels": []}
                            for i in self.gi.values()]
@@ -1455,14 +1460,19 @@ class EpicsParsing(unittest.TestCase):
         self.assertTrue(any(e.startswith("V2") and "labels columns" in e for e in errors), errors)
         self.assertTrue(any(e.startswith("V2") and "Epics" in e for e in errors), errors)
 
-    def test_desired_title_keeps_ids(self):
+    def test_desired_title_replaces_legacy_ids(self):
         def mk(title):
             return {"number": 4, "title": title}
-        self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "", "DEM"), "P1-03: Signup")
-        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM", {"7.2"}), "7.2: Export")  # known legacy ID
+        self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "", "DEM"), "DEM-4: Signup")
+        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM", {"7.2"}), "DEM-4: Export")  # known legacy ID
+        self.assertEqual(cl.desired_title(mk("7.2 Export"), "", "DEM"), "DEM-4: 7.2 Export")  # unknown: text
         self.assertEqual(cl.desired_title(mk("Node-18 upgrade"), "", "DEM"), "DEM-4: Node-18 upgrade")  # not an ID
         self.assertEqual(cl.desired_title(mk("Fix typo"), "", "DEM"), "DEM-4: Fix typo")
-        self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "Email signup", "DEM"), "P1-03: Email signup")
+        self.assertEqual(cl.desired_title(mk("DEM-4: Done"), "", "DEM"), "DEM-4: Done")
+        self.assertEqual(cl.desired_title(mk("P1-03: Signup"), "Email signup", "DEM"), "DEM-4: Email signup")
+        self.assertEqual(cl.former_id({"comments": ["Formerly P1-03: the ID before\n\n<!-- epics-migrate:formerly -->"]}),
+                         "P1-03")
+        self.assertIsNone(cl.former_id({"comments": ["Formerly P1-03: typed by a person"]}))  # no marker
 
 
 def clean_state():
@@ -1474,7 +1484,7 @@ def clean_state():
     gh.add(1, "DEM-1: Accounts", labels=["epic", "epic:accounts"], body="see docs/epics/accounts.md")
     gh.add(2, "DEM-2: Signup", labels=["epic:accounts", "type:planned", "risk:Med", "size:Sm"], milestone=m, parent=1,
            body="## Scope\n\nx\n\n## Acceptance\n\n- y")
-    gh.add(3, "P1-03: Deploy", labels=["epic:accounts", "type:infrastructure", "risk:Hi", "size:Md", "hi:deploy"],
+    gh.add(3, "DEM-3: Deploy", labels=["epic:accounts", "type:infrastructure", "risk:Hi", "size:Md", "hi:deploy"],
            parent=1, body="## Scope\n\nx\n\n## Acceptance\n\n- y")
     gh.add(4, "DEM-4: Old", state="CLOSED", labels=["epic:accounts", "type:fix", "risk:Lo", "size:Sm"],
            milestone=m, parent=1, linked_pr=True)
@@ -1484,7 +1494,7 @@ def clean_state():
                "| ID | Title | Epic | Type | Milestone | Expected/Seen Risk | Expected/Seen Size | Status |\n"
                "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
                "| DEM-2 | Signup | accounts | planned | Accounts live | Med/- | Sm/- | Planned |\n"
-               "| P1-03 | Deploy | accounts | infrastructure | - | Hi/- | Md/- | Planned |\n"
+               "| DEM-3 | Deploy | accounts | infrastructure | - | Hi/- | Md/- | Planned |\n"
                "| DEM-4 | Old | accounts | fix | Accounts live | Lo/Lo | Sm/Sm | Delivered |\n")
     return gh, roadmap
 
@@ -1532,7 +1542,9 @@ class EpicsDrift(unittest.TestCase):
         gh.label("wontfix")  # D11
         gh.gi[1]["body"] = ""  # D12
         roadmap += "| DEM-99 | Gone | accounts | fix | - | Lo/- | Sm/- | Planned |\n\n## Suggested order\n\n1. DEM-2\n"
+        gh.gi[4]["title"] = "P1-04: Old"  # D9: a legacy ID left after the migration
         found = self.drift(gh, roadmap)
+        self.assertIn(["#4", "title starts with P1-04, not DEM-4"], found["D9"])
         for key in ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15"):
             self.assertIn(key, found, key)
         self.assertIn(["DEM-99", "roadmap row with no GitHub issue"], found["D9"])
@@ -1607,6 +1619,10 @@ class EpicsFlow(FlowBase):
         self.assertEqual((g[8]["milestone"], g[8]["parent"], g[8]["blocked"]), (None, ops, [1]))
         self.assertIn("hi:deploy", g[8]["labels"])
         self.assertEqual(g[3]["title"], "DEM-3: Fix typo")
+        self.assertEqual((g[1]["title"], g[8]["title"]), ("DEM-1: Signup", "DEM-8: Deploy pipeline"))  # new IDs
+        self.assertTrue(any(c.startswith("Formerly P1-01: ") for c in g[1]["comments"]))
+        self.assertFalse(any(c.startswith("Formerly") for c in g[3]["comments"]))  # had no ID
+        self.assertEqual(g[4]["title"], "P1-04: Signup again")  # a merge row is closed by Filipe, not retitled
         self.assertTrue(any(c.startswith(f"Completed in {self.sha}") for c in g[3]["comments"]))
         self.assertTrue(any(c.startswith("Merged into #1: Same outcome") for c in g[4]["comments"]))
         self.assertTrue(any(c.startswith("Absorbs #4.") for c in g[1]["comments"]))
@@ -1622,6 +1638,8 @@ class EpicsFlow(FlowBase):
         self.assertIn("nothing to do", self.run_cli("migrate", "--plan", "docs/history/epics-migration.md"))
         self.run_cli("migrate", "--plan", "docs/history/epics-migration.md", "--yes")
         self.assertEqual(len(self.fake.rest_writes()), before)  # a re-run writes nothing
+        # a change started under its legacy ID before the migration still finds its issue
+        self.assertIn("GitHub issue: #1 (open)", self.run_cli("start", "--issue", "P1-01", "--title", "Signup"))
 
     def test_migrate_validation_stops_before_any_write(self):
         plan = self.seed_migration()
@@ -1637,7 +1655,14 @@ class EpicsFlow(FlowBase):
         for title in ("Two", "Three", "Four"):  # V9
             text = text.replace("| create | v0.1 Prototype |", f"| create | {title} | | open | | x |\n| create | v0.1 Prototype |", 1)
         plan.write_text(text)
+        self.fake.gi[8]["title"] = "P1-01: Deploy pipeline"  # V14: a legacy ID on two issues
+        self.fake.gi[2]["title"] = "Fix-12: Reset password"  # W4: ID-shaped, not in the old roadmap
+        old = self.repo / "docs" / "history" / "ROADMAP-phases.md"
+        old.write_text(old.read_text() + "| DEM-3 | Clash | Lo/- | Sm/- | Planned | x |\n")  # V14: prefix-shaped
         report = self.run_failing("migrate", "--plan", str(plan))
+        for rule in ("V14 IDs: legacy ID P1-01 is on #1, #8", "V14 IDs: docs/history/ROADMAP-phases.md has DEM-3",
+                     "W4 #2 title starts with 'FIX-12'"):
+            self.assertIn(rule, report)
         for rule in ("V3 coverage: #5 has no row", "V4 action: #2", "V6 values: #8", "V9 horizon",
                      "V10 labels: 'question' is neither", "V12 links: #4 merges into #5",
                      "V10 labels: 'needs:filipe' is a scheme label", "V15 bodies: #1 Body file '../../secret.md'"):

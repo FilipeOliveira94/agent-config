@@ -78,7 +78,7 @@ Every issue of the repo, open or closed, has exactly one row, except epic issues
 | --- | --- | --- |
 | Issue | yes | `#N` |
 | Action | yes | `keep`, `later`, `merge`, `not-planned`, `completed`, `flag` |
-| Title | no | the text after the ID; blank keeps it. An ID already in the title stays; a title with no ID gets `<Prefix>-<N>` |
+| Title | no | the text after the ID; blank keeps it. Every title becomes `<Prefix>-<N>: <text>`: a legacy ID at its start (followed by a colon, or known to the old roadmap) is dropped, after a `Formerly <old ID>:` comment records it |
 | Epic | yes, except `merge`, `not-planned`, `flag` | a slug from the Epics table |
 | Type | as Epic | `fix`, `user-requested`, `planned`, `optimization`, `infrastructure`, `security`, `visibility`, `maintenance`, `research` |
 | Risk | as Epic | `Lo`, `Med`, `Hi` (the current expected rating) |
@@ -141,7 +141,7 @@ Example rows, one per action:
 | V11 closed without PR | a closed-completed issue with no linked PR has action `keep` (use `completed` or `flag`) |
 | V12 links | Commit is not 7–40 hex or not in the repo; Into names a row that is not `keep`, `later` or `completed`; Blocked by names a missing issue, the issue itself, or makes a cycle |
 | V13 comments | `merge`, `not-planned` or `flag` without a Comment; an epic change without one |
-| V14 IDs | two issues share an ID and neither is `merge` or `not-planned` (IDs never change: `flag` one); a title would not start with a valid ID |
+| V14 IDs | two issues share a legacy ID and neither is `merge` or `not-planned`: merge one into the other, mark it not-planned or `flag` it |
 | V15 bodies | `Body: roadmap` on an issue with no Scope or Acceptance in `docs/history/ROADMAP-phases.md`; a Body file that does not exist or lacks `## Scope` and `## Acceptance` |
 
 | Warning | When |
@@ -149,7 +149,7 @@ Example rows, one per action:
 | W1 | an epic has fewer than 2 issues, or more than 20 open |
 | W2 | the repo's `AGENTS.md` block exists and its Prefix, Hi areas or Extra labels differ from the header |
 | W3 | a milestone title starts with "Phase" or equals an epic's title |
-| W4 | a title starts with a legacy-shaped ID (`Fix-12:`, `WIP-1:`) that is not in `docs/history/ROADMAP-phases.md`: it may be a word, not an ID; give the issue a Title |
+| W4 | a title starts with a legacy-shaped ID (`Fix-12:`, `WIP-1:`) that is not in `docs/history/ROADMAP-phases.md`: `migrate` drops it like a legacy ID; if it is a word, give the issue a Title that keeps it |
 
 ## Judgment calls
 

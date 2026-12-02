@@ -37,10 +37,9 @@ Prefixes: aconta `ACO`, pedsletter `PDL`, open-data-platform `ODP`, plantao `PLT
 
 ## IDs and titles
 
-- Every issue has an ID, and IDs never change.
-- New issues: `<prefix>-<GitHub issue number>`, so issue #57 in plantao is `PLT-57`. The title is `<ID>: <title>`.
-- Legacy IDs (`P1-03`, `P3-21`, `7.2`) stay in their titles unchanged.
-- An ID is read from the start of a title, before the first colon: `^([A-Z]{2,4}-\d+|[A-Za-z]{1,3}\d{0,2}-\d{1,3}|\d{1,2}\.\d{1,2})\s*:` (the last two forms are legacy). A legacy title with the ID but no colon (`7.2 Export`) gets the colon at migration; the ID itself is unchanged.
+- Every issue's ID is `<prefix>-<GitHub issue number>`, so issue #57 in plantao is `PLT-57`. The title is `<ID>: <title>`. After the migration an ID never changes.
+- Legacy IDs (`P1-03`, `P3-21`, `7.2`) are replaced at the migration: `P1-03: Account signup` on issue #12 becomes `PLT-12: Account signup`. Before the retitle, `migrate` comments `Formerly P1-03: …` on the issue, so a search for the old ID still finds it, and `change-ledger start` still finds the issue of a change begun under the old ID. `docs/history/ROADMAP-phases.md` keeps the old IDs.
+- An ID is read from the start of a title, before the first colon: `^([A-Z]{2,4}-\d+)\s*:`, and its number is the issue's own.
 - An issue is created first and retitled with its number right after (`change-ledger issues --new` does both).
 
 ## Issues
@@ -140,7 +139,7 @@ Take the first that fits:
 
 ## Drift
 
-`change-ledger issues` reports drift; a project on this framework keeps it at zero. D2–D7 and D10 check work issues: epic issues are exempt from them (Q1) and checked by D12. The checks:
+`change-ledger issues` reports drift; a project on this framework keeps it at zero. D2–D7 and D10 check work issues: epic issues are exempt from them (Q1) and checked by D12. An issue closed as not planned or as a duplicate is exempt from every check. The checks:
 
 | Check | Drift when |
 | --- | --- |
@@ -152,7 +151,7 @@ Take the first that fits:
 | D6 rating | not exactly one `risk:` and one `size:` label |
 | D7 Hi area | a `risk:Hi` issue has no `hi:` label, or a `hi:` label names an area not in the block |
 | D8 closed without PR | closed as completed with no linked PR, no closing commit and no `Completed in <sha>` comment |
-| D9 roadmap row | a roadmap row has no GitHub issue, or the issue's title does not start with the row's ID |
+| D9 roadmap row | a roadmap row has no GitHub issue, or the issue's title does not start with the row's ID; a title starts with an ID other than `<prefix>-<its number>` (a legacy ID left behind) |
 | D10 missing row | an issue (not closed as not planned) has no roadmap row; an epic is missing from the Epics table |
 | D11 labels | a label outside the scheme and the `Extra labels` line exists in the repo or on an issue |
 | D12 epic | an epic issue lacks the `epic` label, its doc file, or the doc link in its body |

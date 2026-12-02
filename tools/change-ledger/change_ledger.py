@@ -1476,13 +1476,23 @@ def title_id(title: str) -> str | None:
 
 def issue_for_id(repo: str, iid: str, block: dict) -> dict | None:
     """The GitHub issue of an ID: <prefix>-<n> is issue n (its title must carry the ID); a legacy ID is
-    found by its title."""
+    found by its title, or after the migration by the issue's `Formerly <ID>:` comment."""
     m = re.fullmatch(r"([A-Z]{2,4})-(\d+)", iid or "")
     if m and block.get("prefix") and m.group(1) == block["prefix"]:
         found = fetch_one_issue(repo, int(m.group(2)))
         return found if found and title_id(found["title"]) == iid else None
     legacy = find_issue(repo, iid)
-    return fetch_one_issue(repo, legacy["number"]) if legacy else None
+    if legacy:
+        return fetch_one_issue(repo, legacy["number"])
+    out = gh(["issue", "list", "-R", repo, "--state", "all", "--limit", "20", "--search",
+              f'"Formerly {iid}" in:comments', "--json", "number,title,state"])
+    for item in sorted(json.loads(out or "[]"), key=lambda i: i["number"]):
+        found = fetch_one_issue(repo, item["number"])
+        if found and former_id(found) == iid:
+            return found
+    # GitHub's search index can lag behind a fresh migration: read every issue instead
+    return next((i for i in sorted(fetch_repo_state(repo)["issues"], key=lambda i: i["number"])
+                 if former_id(i) == iid), None)
 
 
 def epic_lines(issue: dict) -> tuple[list[str], int | None, bool]:
@@ -1560,8 +1570,12 @@ def epics_drift(block: dict, state: dict, roadmap_text: str, top: Path | None) -
             row_of.setdefault(iid, []).append(i)
     for i in issues:
         ref = f"#{i['number']}"
-        if i["reason"] == "NOT_PLANNED" and i["state"] == "CLOSED":
+        if i["reason"] in ("NOT_PLANNED", "DUPLICATE") and i["state"] == "CLOSED":
             continue
+        want_id = f"{block['prefix']}-{i['number']}" if block.get("prefix") else None
+        have_id = title_id(i["title"])
+        if want_id and have_id and have_id != want_id:
+            d["D9"].append([ref, f"title starts with {have_id}, not {want_id}"])
         if i["number"] in epics:
             e = i
             slugs = [x.split(":", 1)[1] for x in e["labels"] if x.startswith("epic:")]
@@ -1625,7 +1639,7 @@ def epics_drift(block: dict, state: dict, roadmap_text: str, top: Path | None) -
             d["D9"].append([iid, f"#{other['number']}'s title does not start with {iid}" if other
                             else "roadmap row with no GitHub issue"])
     for iid, items in row_of.items():
-        live = [x for x in items if not (x["state"] == "CLOSED" and x["reason"] == "NOT_PLANNED")]
+        live = [x for x in items if not (x["state"] == "CLOSED" and x["reason"] in ("NOT_PLANNED", "DUPLICATE"))]
         if len(live) > 1:
             d["D14"].append([iid, ", ".join(f"#{x['number']}" for x in live)])
     allowed = {k.lower() for k in scheme_labels(epic_by_slug, areas)} | {x.lower() for x in block.get("extra_labels") or []}
@@ -1932,21 +1946,36 @@ def refs(cell: str) -> list[int | None]:
     return [issue_ref(x) for x in (cell or "").split(",") if x.strip() and x.strip() != "-"]
 
 
-def desired_title(issue: dict, text: str, prefix: str, known: set | frozenset = frozenset()) -> str:
-    """"<ID>: <text>": the ID already in the title stays; a legacy ID without its colon gets one when the old
-    roadmap knows it (so "Node-18 upgrade" is not read as an ID); any other title gets <prefix>-<number>.
-    Blank text keeps the current text."""
-    cur = issue["title"].strip()
+def split_title(title: str, known: set | frozenset = frozenset()) -> tuple[str | None, str]:
+    """(the ID at the start of a title, the text after it). An ID needs its colon, unless the old roadmap knows
+    it ("7.2 Export"), so "Node-18 upgrade" has no ID."""
+    cur = (title or "").strip()
     m = GH_TITLE_ID.match(cur)
     if m and norm_issue(m.group(1)):
-        iid, rest = norm_issue(m.group(1)), cur[m.end():].strip()
-    else:
-        m = re.match(rf"^\s*({ISSUE_RE})\s+(?=\S)", cur)
-        if m and norm_issue(m.group(1)) in known:
-            iid, rest = norm_issue(m.group(1)), cur[m.end():].strip()
-        else:
-            iid, rest = f"{prefix}-{issue['number']}", cur
-    return f"{iid}: {(text or rest).strip()}"
+        return norm_issue(m.group(1)), cur[m.end():].strip()
+    m = re.match(rf"^\s*({ISSUE_RE})\s+(?=\S)", cur)
+    if m and norm_issue(m.group(1)) in known:
+        return norm_issue(m.group(1)), cur[m.end():].strip()
+    return None, cur
+
+
+def desired_title(issue: dict, text: str, prefix: str, known: set | frozenset = frozenset()) -> str:
+    """"<prefix>-<number>: <text>". Every issue gets its new ID: a legacy ID at the start of the title is
+    dropped (its `Formerly` comment keeps it searchable). Blank text keeps the current text."""
+    rest = split_title(issue["title"], known)[1]
+    return f"{prefix}-{issue['number']}: {(text or rest).strip()}"
+
+
+FORMERLY = re.compile(r"^Formerly (\S+?):", re.M)
+
+
+def former_id(issue: dict) -> str | None:
+    """The legacy ID recorded by the migration's `Formerly <ID>:` comment."""
+    for c in issue.get("comments") or []:
+        m = FORMERLY.search(c) if MARKER.format(kind="formerly") in c else None
+        if m:
+            return norm_issue(m.group(1))
+    return None
 
 
 def has_marker(issue: dict, kind: str) -> bool:
@@ -2011,6 +2040,8 @@ class Migration:
         e, w = self.errors, self.warnings
         if self.plan["header"]["repo"] and self.plan["header"]["repo"].lower() != self.repo.lower():
             e.append(f"V1 header: Repo {self.plan['header']['repo']} is not this checkout's origin {self.repo}")
+        for old in sorted(x for x in self.old_roadmap if x.startswith(f"{self.prefix}-")):
+            e.append(f"V14 IDs: {OLD_ROADMAP} has {old}, shaped like a new ID: pick a Prefix the old roadmap never used")
         epics = self.epic_issues()
         seen = set()
         for r in self.plan["issues"]:
@@ -2144,7 +2175,7 @@ class Migration:
                 needs_body = issue["state"] == "OPEN" and act != "completed" and not (
                     HEADING_SCOPE.search(issue["body"]) and HEADING_ACCEPTANCE.search(issue["body"]))
                 if needs_body and body.lower() in ("", "roadmap"):
-                    rec = self.old_roadmap.get(title_id(issue["title"]) or "")
+                    rec = self.old_roadmap.get(self.legacy_id(issue) or "")
                     if not rec or not (rec.get("acceptance") or "").strip(" —-"):
                         e.append(f"V15 bodies: {ref} has no Scope or Acceptance in {OLD_ROADMAP}; give a Body file or flag it")
                 elif needs_body and body.lower() != "keep":
@@ -2173,14 +2204,16 @@ class Migration:
                 else:
                     deps.setdefault(n, []).append(b)
             if act not in ("merge", "not-planned"):
-                iid = desired_title(issue, r["Title"], self.prefix, set(self.old_roadmap)).split(":", 1)[0]
-                ids.setdefault(iid, []).append(n)
-                if iid not in old_ids and not iid.startswith(f"{self.prefix}-"):
-                    w.append(f"W4 #{n} title starts with {iid!r}, which is not in {OLD_ROADMAP}: a word, not an ID? "
-                             "Give the issue a Title")
+                old = self.legacy_id(issue)
+                if old and not old.startswith(f"{self.prefix}-"):
+                    ids.setdefault(old, []).append(n)
+                    if old not in old_ids:
+                        w.append(f"W4 #{n} title starts with {old!r}, which is not in {OLD_ROADMAP}: migrate drops it "
+                                 "as a legacy ID; if it is a word, give the issue a Title that keeps it")
         for iid, nums in ids.items():
             if len(nums) > 1:
-                e.append(f"V14 IDs: {iid} is on {', '.join(f'#{x}' for x in nums)}; IDs never change: flag one")
+                e.append(f"V14 IDs: legacy ID {iid} is on {', '.join(f'#{x}' for x in nums)}: merge one into the other, "
+                         "mark it not-planned or flag it")
         # cycles in Blocked by
         visiting, done = set(), set()
 
@@ -2273,6 +2306,21 @@ class Migration:
         n = made["number"]
         gh_write(self.repo, "PATCH", f"issues/{n}", [("title", f"{self.prefix}-{n}: {ep['Title']}")])
 
+    def legacy_id(self, issue: dict) -> str | None:
+        """The issue's ID before the migration: in its title still, or in its `Formerly` comment once retitled."""
+        old = split_title(issue["title"], set(self.old_roadmap))[0]
+        if old and old != f"{self.prefix}-{issue['number']}":
+            return old
+        return former_id(issue)
+
+    def formerly_op(self, issue: dict, title: str):
+        """Before a retitle drops a legacy ID, a comment keeps it (and `start` finds the issue by it)."""
+        old = split_title(issue["title"], set(self.old_roadmap))[0]
+        if not old or old == title.split(":", 1)[0]:
+            return None
+        return self.comment_op(issue, "formerly", f"Formerly {old}: the ID before the epics migration "
+                                                  f"(`{OLD_ROADMAP}` keeps it).")
+
     def comment_op(self, issue: dict, kind: str, text: str):
         if has_marker(issue, kind):
             return None
@@ -2304,6 +2352,8 @@ class Migration:
                 continue
             ops += self.label_ops(issue, {"epic", f"epic:{ep['Slug']}"}, ("risk:", "size:", "type:", "epic:", "hi:"))
             title = desired_title(issue, ep["Title"], self.prefix, set(self.old_roadmap))
+            op = self.formerly_op(issue, title)
+            ops += [op] if op else []
             patch = [("title", title)] if issue["title"] != title else []
             doc = EPIC_DOC.format(slug=ep["Slug"])
             if doc not in issue["body"]:
@@ -2323,6 +2373,8 @@ class Migration:
                 ops += self.label_ops(issue, want, RATING_PREFIXES)
                 patch, raw = [], []
                 title = desired_title(issue, r["Title"], self.prefix, set(self.old_roadmap))
+                op = self.formerly_op(issue, title)
+                ops += [op] if op else []
                 if issue["title"] != title:
                     patch.append(("title", title))
                 if act == "later":
@@ -2379,7 +2431,7 @@ class Migration:
         if HEADING_SCOPE.search(issue["body"]) and HEADING_ACCEPTANCE.search(issue["body"]):
             return None
         if choice.lower() in ("", "roadmap"):
-            rec = self.old_roadmap.get(title_id(issue["title"]) or "") or {}
+            rec = self.old_roadmap.get(self.legacy_id(issue) or "") or {}
             acceptance = (rec.get("acceptance") or "").strip()
             scope = (rec.get("scope") or "").strip()
             if not acceptance:
