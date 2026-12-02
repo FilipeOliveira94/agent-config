@@ -94,7 +94,7 @@ Each project's "Agent workflow" block names the project-management framework tha
 
 - Global reviewers live in agent-config's `claude/agents/` and are linked into `~/.claude/agents/`.
 - A project's extra reviewers are subagent files in its own `.claude/agents/`, committed with the repo. The "Agent workflow" block names each one and when it runs. Every project uses the global `code-reviewer`; a project's own must-check items (aconta's hard-rule checklist, for example) go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item. Do not add a project copy of a global reviewer.
-- Review the finished branch, not each edit. Fix every critical issue and every NOT MET criterion, then run that reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan. Stop and report too when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), and ask for Fable by naming that trigger.
+- Review the finished branch, not each edit. A code commit made for Filipe's feedback after the PR opened gets one `code-reviewer` round before its push. Fix every critical issue and every NOT MET criterion, then run that reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan. Stop and report too when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), and ask for Fable by naming that trigger.
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
 - Show `po-reviewer`'s verdict with the plan. Put each reviewer's final verdict in the PR description.
 - Reviewers always run on Sonnet 5.5. Never override their model with the Agent tool's `model` parameter.
@@ -124,7 +124,7 @@ Each project's "Agent workflow" block names the project-management framework tha
 - Parallel threads in one repo must not share a dev database, a fixed port or another stateful resource either. The project's "Shared resources" line says how each worktree keeps its own.
 - Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-5 --worktree origin/main --branch <type>/<slug> -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
 - The `t3` CLI has no effort flag: a new thread takes the project's default model and effort in T3 (Opus 5.5, medium). Start a Hi or Lg thread with the T3 MCP tool `mcp__t3-code__t3_thread_launch` (load it with ToolSearch) and `modelSelection: {instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{id: "effort", value: "high"}]}`, or pick high effort in the thread settings when starting it.
-- The prompt names the issue and its rating when the roadmap has one, and says to follow the repo's `AGENTS.md` and the `issue-cycle` skill.
+- The prompt names the issue and its rating when the roadmap has one, and says to follow the repo's `AGENTS.md` and the `issue-cycle` skill. Before handing out an issue, check its scope against merged PRs (`gh pr list --state merged --search "<ID or keywords>"`).
 
 ## Stacked PRs
 
