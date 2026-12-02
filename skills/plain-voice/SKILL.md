@@ -21,7 +21,7 @@ Source of truth: `skills/plain-voice/` in the agent-config repo, where the voice
 | Spoken | LinkedIn posts, public prose, replies | Sounds like Filipe explaining the work to another engineer, out loud |
 | Engineering | PR titles and bodies, READMEs, docs, code comments | Dry and specific: what changed, why, what was run |
 
-The engineering register removes tells and applies the plain-speech rules. It adds no opinions, reactions or first-person color. Conventional commit prefixes stay.
+The engineering register removes tells and applies the plain-speech rules. It adds no opinions, reactions or first-person color. Conventional commit prefixes stay. A domain term the reader may not know ("import suspense account") is defined in one plain sentence where it first appears.
 
 Do not run it on commit messages one by one, on text the user wrote and did not ask to edit, or on dra-victoria-laufer site copy and any wording checked against a compliance list (the CFM checklist): there, a "more natural" word can break a rule.
 
