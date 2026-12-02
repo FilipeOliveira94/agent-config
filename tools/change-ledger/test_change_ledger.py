@@ -1748,6 +1748,59 @@ class EpicsFlow(FlowBase):
         out = self.run_cli("issues")
         self.assertIn("D10 missing roadmap row", out)
 
+    def test_issues_new_milestone_none_means_later_work(self):
+        self.epic_repo()
+        body = self.repo.parent / "body.md"
+        body.write_text("## Scope\n\nCache decks.\n\n## Acceptance\n\n- works offline\n")
+        base = ("issues", "--new", "Cache decks", "--epic", "accounts", "--type", "planned", "--risk", "Lo",
+                "--size", "Sm", "--body-file", str(body))
+        for n, extra in ((4, ("--milestone", "none")), (5, ("--milestone", "NONE")), (6, ())):
+            with self.subTest(extra=extra):
+                out = self.run_cli(*base, *extra, "--yes")
+                self.assertIn("milestone none (later)", out)
+                self.assertIn(f"| [DEM-{n}](https://github.com/acme/demo/issues/{n}) | Cache decks | accounts | planned | - |", out)
+                self.assertIsNone(self.fake.gi[n]["milestone"])
+
+    def test_roadmap_fills_seen_halves_from_changes_under_legacy_ids(self):
+        url = "https://github.com/acme/demo/issues/"
+        roadmap = ("# Roadmap\n\n| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status |\n"
+                   "| --- | --- | --- | --- | --- |\n"
+                   f"| [DEM-146]({url}146) | Reward | Lo/- | Md/- | Delivered |\n"
+                   f"| [DEM-150]({url}150) | Lives | Med/Med | Md/- | Delivered |\n"
+                   f"| [DEM-160]({url}160) | Other | Lo/- | Sm/- | Planned |\n")
+        (self.repo / "ROADMAP.md").write_text(roadmap)
+        self.assertIn("no empty rating half", self.run_cli("roadmap"))  # nothing in the ledger yet
+        with closing(cl.connect()) as con:
+            cl._CONNECTIONS.remove(con)
+            for issue, risk, size in (("P2-17", "Lo", "Sm"), ("DEM-146", "Hi", "Lg"),  # the oldest change wins
+                                      ("P2-20", "Hi", "Md"), ("P2-30", "Hi", "Lg")):  # P2-30 has no issue link
+                con.execute("INSERT INTO changes(project, issue, title, status, seen_risk, seen_size, created_at, "
+                            "updated_at) VALUES ('demo', ?, 'x', 'merged', ?, ?, ?, ?)", (issue, risk, size, ts(-1), ts(-1)))
+            con.commit()
+        out = self.run_cli("roadmap")  # no old roadmap: only DEM-146's own change counts
+        self.assertIn("| DEM-146 | Risk | Lo/- | Lo/Hi |", out)
+        self.assertNotIn("DEM-150", out)
+        old = self.repo / cl.OLD_ROADMAP
+        old.parent.mkdir(parents=True)
+        old.write_text("| ID | Title | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- | --- |\n"
+                       f"| [P2-17]({url}146) | Reward | Lo/- | Md/- |\n| [P2-20]({url}150) | Lives | Med/- | Md/- |\n"
+                       "| P2-30 | Unfiled | Lo/- | Sm/- |\n")
+        self.run_cli("roadmap", "--write")
+        rows = cl.parse_roadmap((self.repo / "ROADMAP.md").read_text())
+        self.assertEqual((rows["DEM-146"]["risk"], rows["DEM-146"]["size"]), (("Lo", "Lo"), ("Md", "Sm")))
+        self.assertEqual((rows["DEM-150"]["risk"], rows["DEM-150"]["size"]), (("Med", "Med"), ("Md", "Md")))
+        self.assertEqual((rows["DEM-160"]["risk"], rows["DEM-160"]["size"]), (("Lo", None), ("Sm", None)))
+
+    def test_legacy_aliases(self):
+        self.assertEqual(cl.legacy_aliases(self.repo, "DEM"), {})  # no old roadmap
+        old = self.repo / cl.OLD_ROADMAP
+        old.parent.mkdir(parents=True)
+        old.write_text("| ID | Title | Expected/Seen Risk | Expected/Seen Size |\n| --- | --- | --- | --- |\n"
+                       "| [P2-17](https://github.com/acme/demo/issues/146) | Reward | Lo/- | Md/- |\n"
+                       "| P2-30 | Unfiled | Lo/- | Sm/- |\n")
+        self.assertEqual(cl.legacy_aliases(self.repo, "DEM"), {"P2-17": "DEM-146"})
+        self.assertEqual(cl.legacy_aliases(self.repo, None), {})
+
     def test_milestone_prints_notes_draft_and_checklist(self):
         self.epic_repo()
         self.fake.gi[3]["state"] = "CLOSED"
