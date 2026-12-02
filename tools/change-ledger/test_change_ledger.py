@@ -1888,6 +1888,7 @@ class Round2(unittest.TestCase):
                          "### Kept\n\ntext")  # a heading with only empty subheadings goes too
         self.assertEqual(cl.dropped_depends(HUB_BODY + "\n**Depends on:** none\n**Depends on:** none (new cases declare it)\n- Depends on the design review"),
                          ["I-18", "the design review"])
+        self.assertEqual(cl.dropped_depends(PEDSLETTER_BODY + "\n```\nDepends on: code\n```"), ["F5-02"])
         self.assertEqual(cl.kept_notes("## Scope\n\nold\n\n# Title\n\n#### Deep\n\nx\n\n## Empty\n", "## Scope\n\nnew"),
                          "### Scope\n\nold\n\n## Title\n\n##### Deep\n\nx")
 

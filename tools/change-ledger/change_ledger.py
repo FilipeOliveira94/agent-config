@@ -2068,12 +2068,20 @@ def is_pointer(line: str) -> bool:
 
 def dropped_depends(body: str) -> list[str]:
     """The `Depends on` values that kept_notes drops, other than "none"."""
-    out = []
+    out, fence = [], False
     for line in (body or "").splitlines():
-        if DEPENDS_LINE.match(line):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        cells = None if fence else table_cells(line)
+        if cells and len(cells) == 2 and strip_md(cells[0]).lower() == "depends on":  # an attribute table's row
+            value = strip_md(cells[1]).strip(" *_:.")
+        elif not fence and DEPENDS_LINE.match(line):
             value = strip_md(re.sub(r"(?i)^.*?depends on\b\W*", "", line)).strip(" *_:.")
-            if not re.match(r"(?i)(none\b|n/a\b|-$|—$|$)", value):
-                out.append(value)
+        else:
+            continue
+        if not re.match(r"(?i)(none\b|n/a\b|-$|—$|$)", value):
+            out.append(value)
     return out
 
 
