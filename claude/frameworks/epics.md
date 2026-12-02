@@ -10,9 +10,10 @@ GitHub holds the work: issues (scope and acceptance), epics (sub-issues), milest
 | --- | --- | --- |
 | `**Framework:** epics` | yes | turns this file on |
 | `**ID prefix:** ACO` | yes | 2–4 capital letters, not a word `change-ledger` ignores as an ID (`WEB`, `HTTP`, `ISO`…); new IDs are `<prefix>-<issue number>` |
-| `**Hi areas:** medical-content, deploy-release` | yes | the project's Hi-risk areas, as `hi:` label slugs; the "Hi risk here" line describes each |
-| `**Release notes:** CHANGELOG.md, English` | no | where milestone release notes go and their language; this is the default |
+| `**Hi areas:** medical-content, deploy, agent-ci` | yes | the project's Hi-risk areas, as `hi:` label slugs: the shared names where they fit, always `agent-ci` ("Risk areas"); the "Hi risk here" line describes each |
+| `**Release notes:** src/data/changelog.js, pt-BR` | no | a front-end-facing project's notes for its users, in their language, where they see them; `CHANGELOG.md` in English is written either way ("Roadmap and ratings") |
 | `**Extra labels:** dependencies` | no | labels outside the scheme that the project keeps (for example Dependabot's); any other label is drift |
+| `**Report labels:** gate-drop` | no | labels that automation puts on the issues it opens (run reports, release issues); the label is kept, and an issue carrying one is exempt from the per-issue drift checks |
 
 Prefixes: aconta `ACO`, pedsletter `PDL`, open-data-platform `ODP`, plantao `PLT`, filipeoliveira-hub `HUB`.
 
@@ -20,7 +21,7 @@ Prefixes: aconta `ACO`, pedsletter `PDL`, open-data-platform `ODP`, plantao `PLT
 
 - An epic is a key area of the problem: a GitHub issue whose GitHub sub-issues are its work, with the labels `epic` and `epic:<slug>` (Q1). Its title is `<ID>: <Title>`.
 - Every other issue belongs to exactly one epic: it is a sub-issue of that epic and carries that epic's `epic:<slug>` label. Nothing else is read for membership; the ID never says the epic.
-- Epics never mix. Prefer several small epics in one milestone over one large epic. An epic holds any type of issue that serves its definition.
+- An epic never mixes two clearly distinct objectives: two such objectives are two epics, even when one of them is small; do not fold it into a neighbour. Prefer several small epics in one milestone over one large epic. An epic holds any type of issue that serves its definition.
 - Each epic has a doc, `docs/epics/<slug>.md`, linked from the epic issue: definition, decisions, reports, user feedback, contributing factors, limitations, risks. The doc does not list issues; the sub-issue list on GitHub does.
 - An epic has no type, risk, size or milestone of its own (Q1). It spans milestones.
 - Moving an issue to another epic: change its `epic:` label, re-parent the sub-issue (`replace_parent`), and comment on the issue why. The ID does not change.
@@ -30,9 +31,9 @@ Prefixes: aconta `ACO`, pedsletter `PDL`, open-data-platform `ODP`, plantao `PLT
 
 ### Sizing an epic
 
-- The definition is one sentence without "and" joining two outcomes. If it needs "and", it is two epics.
+- The definition is one sentence without "and" joining two clearly distinct outcomes. If it needs that "and", it is two epics.
 - A project has about 4–10 epics while it is being built; in maintenance it may have more, since maintenance areas can be their own epics. An epic usually has 3–15 open issues; past about 20 open, look for the split its doc already shows (two audiences, two kinds of decision).
-- Merge an epic into another when it has had fewer than 2 issues and its definition fits inside the other's.
+- Merge an epic into another when it has had fewer than 2 issues and its definition fits inside the other's: the same objective, not a neighbouring one. An epic with one issue is fine when its objective is its own.
 - Name epics by area, never by version, phase or milestone: `medical-content`, `billing`, `ingestion`, not `v1`, `phase-2`, `misc`. The slug is lowercase kebab case, at most 3 words, and never changes.
 
 ## IDs and titles
@@ -46,6 +47,7 @@ Prefixes: aconta `ACO`, pedsletter `PDL`, open-data-platform `ODP`, plantao `PLT
 
 - Scope and acceptance live in the issue body (`claude/templates/epics/issue.md`): every open issue has `## Scope` and `## Acceptance` headings. The roadmap row holds attributes only.
 - Every issue has a milestone, except unscheduled later work (no milestone; it sits in a roadmap section by type).
+- An issue body's Acceptance may read `To be written when the issue is planned` (the migration writes it where the old roadmap had none). The issue's plan writes the acceptance, and on approval it goes into the issue body (`issue-cycle` step 1).
 - Every issue is opened and closed through the workflow and has at least one linked PR: the PR says `Closes #<issue>`. An issue closed as not planned needs no PR. An issue closed before the migration with no PR links its closing commit (a comment `Completed in <sha>`).
 - Duplicates and won't-fix close as "not planned" with a comment saying why (a duplicate names the issue it duplicates). Filipe closes them; agents never close an issue.
 - A bug or issue found during the work: create it with `change-ledger issues --new … --yes` in the same command as the commit, add its roadmap row in the same PR, and add `- new issue: <ID> #<N>: <how it was found>` under "Questions and decisions". It is not this PR's scope unless the acceptance needs it.
@@ -63,8 +65,8 @@ The same scheme in every repo. `change-ledger` creates missing ones with these c
 | `size:Md` | `77b5f0` | Size Md: one to two sessions | |
 | `size:Lg` | `1d76db` | Size Lg: more than two sessions | |
 | `type:fix` | `d73a4a` | Something does not work as intended | exactly one `type:` per issue (not epics) |
-| `type:user-requested` | `a2eeef` | Asked for by a user | |
-| `type:planned` | `0052cc` | New capability we planned | |
+| `type:user-requested` | `a2eeef` | Came from using the product: playtests, readers, players, users | |
+| `type:planned` | `0052cc` | Came from design or planning | |
 | `type:optimization` | `0e8a16` | Same behaviour, faster, cheaper or smaller | |
 | `type:infrastructure` | `5319e7` | CI, deploy, hosting, data stores, agent and dev tooling | |
 | `type:security` | `b60205` | Vulnerability, secrets, auth or privacy hardening | |
@@ -87,17 +89,18 @@ Take the first that fits:
 
 1. `security`: the main point is a vulnerability, a secret, authorization or privacy hardening.
 2. `fix`: something does not behave as intended or as its acceptance said, including bugs and regressions.
-3. `user-requested`: a named user or user feedback asked for it (a feature or a change), and it is not a fix.
+3. `user-requested`: it came from using the product: Filipe's own playtests or reading, friends, players, readers or other users (a feature or a change), and it is not a fix.
 4. `research`: the outcome is a decision, a report or a prototype to throw away, not shipped behaviour.
-5. `visibility`: marketing, SEO, social or public presence, outreach, site copy written for reach.
-6. `infrastructure`: CI, deploy, hosting, databases and pipelines the product runs on, agent and dev tooling, observability.
+5. `visibility`: making something public (a launch), marketing, SEO, social or public presence, outreach, site copy written for reach.
+6. `infrastructure`: CI, deploy, hosting, databases and pipelines the product runs on, release plumbing (CI, deploy, versioning), agent and dev tooling, observability.
 7. `optimization`: the same behaviour made faster, cheaper or smaller.
 8. `maintenance`: docs, chores, dependency bumps, refactors with no change in behaviour, cleanup.
-9. `planned`: new product capability from our own plans.
+9. `planned`: new product capability that came from design or planning.
 
 ## Milestones and order
 
-- A milestone is named by the value it delivers to a user, not by an epic or a phase: "v0.2 Offline study", "Bank import for Itaú", "Newsletter signup". An end-user app may prefix its version. Never "Phase 2", "Misc", "Backlog" or an epic's name alone.
+- A milestone is named `vX.Y.Z <value delivered>` in every repo: its version, then the value it delivers to a user, not an epic or a phase: "v0.2.0 Offline study", "v0.3.0 Bank import for Itaú". Never "Phase 2", "Misc", "Backlog" or an epic's name alone. `change-ledger` checks the form (D16; `migrate` V8).
+- Versions go up in delivery order. Closed milestones of past work are versioned too, from `v0.1.0` upward; a repo with no releases yet continues at the next free version after them.
 - At most 3 milestones are open: the current one and the next two. Filipe opens and closes milestones; an agent creates one only when he asks.
 - Later work has no milestone. In `ROADMAP.md` it sits in sections by type: Fixes, User Requested Features, Planned Features, Optimizations, Infrastructure, Security, Visibility, Maintenance, Research.
 - Order lives only in milestones and issue dependencies. Within a milestone: dependencies first, then issue number. No roadmap has an order list ("Suggested order" sections are removed).
@@ -113,18 +116,29 @@ Take the first that fits:
   - **Milestone end:** the PR of the milestone's last open issue records its own seen rating (`change-ledger set --seen-risk … --seen-size …`), runs `change-ledger roadmap --write`, sets the Status of the milestone's rows, writes the release notes and walks the milestone-close checklist (`claude/templates/epics/milestone-close.md`). `change-ledger milestone` prints the checklist and a draft of the notes. The PR passes `--owner-actions "close milestone <title>"`.
   - **Per-issue rows:** with `**Roadmap rows:** per issue`, each issue PR also sets its own row's Status.
 - `PROJECT_STATUS.md` holds the current state only, no history.
-- Release notes are written when a milestone closes, from its closed issues, grouped by value, in the file and language of the `Release notes` line (default `CHANGELOG.md`, English). plantao: `src/data/changelog.js`, pt-BR, which generates `CHANGELOG.md` with `npm run changelog`.
+- Release notes are written when a milestone closes, from its closed issues, grouped by value. `CHANGELOG.md` is always written, in English. A front-end-facing project also writes notes for its users, in their language, where they see them: the file and language of its `Release notes` line (plantao: `src/data/changelog.js`, pt-BR, the "Novidades" screen). The two are written separately; `CHANGELOG.md` is not generated from the users' notes.
 - Old history files (`status-log.md` and kin) move unchanged to `docs/history/` and are no longer maintained. Nothing is deleted.
 - Implementation detail lives in PR descriptions (questions, decisions, review verdicts), epic docs (decisions and limitations beyond one PR) and ADRs in `docs/decisions/`. The ledger holds metrics only.
 
 ## Risk areas
 
 - Each project splits its Hi risk into areas (the `Hi areas` line, described in "Hi risk here"). Every `risk:Hi` issue carries at least one `hi:<area>`.
+- A concern that several projects share has one name everywhere. Every project has `agent-ci`; the others are listed when the project has the concern. Project-specific areas keep their own names (`medical-content`, `money-math`, `cdc-semantics`).
+
+| Shared area | Covers | Replaces |
+| --- | --- | --- |
+| `deploy` | deploy, release, publishing, production | `deploy-release`, `publishing`, `production` |
+| `personal-data` | personal data of users, players or clients, and its exposure | `player-data`; `data-exposure` when it is about personal data |
+| `legal` | legal, compliance and disclaimer text | `legal-compliance`, `legal-text` |
+| `secrets` | keys, tokens and credentials | `keys-and-spend` (spend may stay a project area when it is distinct) |
+| `agent-ci` | agent rules, review gates, CI workflows and their tokens | |
 - The PR that closes a milestone reviews the risk areas and the hard rules against what the milestone changed (the checklist), and updates `Hi areas` when an area appeared or went away.
 
 ## PRs and links
 
 - The PR body has `Closes #<issue>` and `Part of #<epic>` (`claude/templates/epics/pr-body.md`). On the epic's last open sub-issue it has `Closes #<epic>` instead of `Part of`. `change-ledger finish` fails without them.
+- A PR with no issue (docs, planning, the migration itself) says why in a line `No issue link: <why>`, the PR-text form of `finish --no-issue-link "<why>"`.
+- Every repo runs the PR-text check, `claude/templates/pr-text.yml`, copied unchanged to `.github/workflows/pr-text.yml`. It reads `Framework` and `ID prefix` from `AGENTS.md` and fails a PR whose title has `<PREFIX>-N` without `Closes #N` or `Refs #N` in the body, a PR that names no issue at all, or one without `Part of #<epic>` (or the epic's `Closes`). A bot's PR and a `No issue link:` line pass. Before the block says `epics`, it checks only that a legacy roadmap ID in the title has a `Closes` or `Refs` line, so a repo adopts it in a prerequisite PR before its migration.
 - A T3 thread links both the issue and the PR (`link_issue`, `link_pull_request`).
 
 ## Issue states
@@ -139,7 +153,7 @@ Take the first that fits:
 
 ## Drift
 
-`change-ledger issues` reports drift; a project on this framework keeps it at zero. D2–D7 and D10 check work issues: epic issues are exempt from them (Q1) and checked by D12. An issue closed as not planned or as a duplicate is exempt from every check. The checks:
+`change-ledger issues` reports drift; a project on this framework keeps it at zero. D2–D7 and D10 check work issues: epic issues are exempt from them (Q1) and checked by D12. An issue closed as not planned or as a duplicate, or carrying a `Report labels` label, is exempt from every per-issue check. The checks:
 
 | Check | Drift when |
 | --- | --- |
@@ -149,12 +163,13 @@ Take the first that fits:
 | D4 epic parent | an issue has no parent epic, or its parent is not the epic its label names |
 | D5 type | not exactly one `type:` label |
 | D6 rating | not exactly one `risk:` and one `size:` label |
-| D7 Hi area | a `risk:Hi` issue has no `hi:` label, or a `hi:` label names an area not in the block |
+| D7 Hi area | a `risk:Hi` issue has no `hi:` label, or a `hi:` label names an area not in the block; the block's Hi areas lack `agent-ci` or use a replaced name ("Risk areas") |
 | D8 closed without PR | closed as completed with no linked PR, no closing commit and no `Completed in <sha>` comment |
 | D9 roadmap row | a roadmap row has no GitHub issue, or the issue's title does not start with the row's ID; a title starts with an ID other than `<prefix>-<its number>` (a legacy ID left behind) |
 | D10 missing row | an issue (not closed as not planned) has no roadmap row; an epic is missing from the Epics table |
-| D11 labels | a label outside the scheme and the `Extra labels` line exists in the repo or on an issue |
+| D11 labels | a label outside the scheme and the `Extra labels` and `Report labels` lines exists in the repo or on an issue |
 | D12 epic | an epic issue lacks the `epic` label, its doc file, or the doc link in its body |
 | D13 order list | `ROADMAP.md` has a "Suggested order" (or other order list) section |
 | D14 duplicate ID | two GitHub issues carry the same ID |
 | D15 body | an open work issue's body lacks `## Scope` or `## Acceptance` |
+| D16 milestone name | an open milestone, or one holding a work issue, is not named `vX.Y.Z <value delivered>` |

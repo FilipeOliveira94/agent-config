@@ -11,9 +11,10 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Model exceptions:** for example "Fable allowed for P3 parser plans", or "none"
 - **Framework:** `epics`, `phases` or `none` (no roadmap or GitHub-issue rules; the default when the line is missing); the rules are in `~/.agents/claude/frameworks/<name>.md`
 - **ID prefix:** (epics) 2–4 capital letters; new IDs are `<prefix>-<issue number>`, for example `PLT-57`
-- **Hi areas:** (epics) the `hi:<area>` slugs, for example `medical-content, deploy-release`; "Hi risk here" describes each
-- **Release notes:** (epics, optional) `<path>, <language>`; default `CHANGELOG.md, English`
+- **Hi areas:** (epics) the `hi:<area>` slugs: the shared names `deploy`, `personal-data`, `legal`, `secrets` where they fit, always `agent-ci`, and the project's own, for example `medical-content, deploy, agent-ci`; "Hi risk here" describes each
+- **Release notes:** (epics, optional, front-end-facing projects) `<path>, <language>`: the notes users see, in their language; `CHANGELOG.md` in English is written either way
 - **Extra labels:** (epics, optional) labels kept outside the scheme, for example `dependencies`
+- **Report labels:** (epics, optional) labels that automation puts on the issues it opens, for example `gate-drop`; those issues skip the per-issue drift checks
 - **Roadmap rows:** (optional) `phase` (the default: issue PRs leave roadmap rows alone; the phase-end PR, or the milestone-end PR under `epics`, sets Status) or `per issue` (each issue PR sets its own row's Status)
 - **CI docs list:** (optional) the default from "CI" in `workflow.md`, the paths added or removed, or "none" (heavy jobs run on every PR)
 - **Shared resources:** (optional) what parallel worktrees must not share, such as a dev database, a fixed port or a cache folder, and how each one gets its own; or "none"
@@ -45,8 +46,9 @@ plantao (epics):
 - Framework: epics
 - ID prefix: PLT
 - Hi risk here: medical content (physician review is the v1.0 gate); legal and compliance text (disclaimer, age rating); deploy and release; player data and privacy (once a backend exists); agent and CI rules
-- Hi areas: medical-content, legal-compliance, deploy-release, player-data, agent-ci
-- Release notes: src/data/changelog.js, pt-BR (`npm run changelog` generates CHANGELOG.md)
+- Hi areas: medical-content, legal, deploy, personal-data, agent-ci
+- Release notes: src/data/changelog.js, pt-BR
+- Report labels: release
 
 dra-victoria-laufer:
 - Profile: solo

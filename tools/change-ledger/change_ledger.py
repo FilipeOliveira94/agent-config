@@ -1018,7 +1018,7 @@ def roadmap_cells(text: str):
             fields = [("title", title_col), ("status", col.get("Status")),
                       ("risk", col.get("Expected/Seen Risk")), ("size", col.get("Expected/Seen Size")),
                       ("acceptance", col.get("Acceptance", col.get("Scope"))), ("milestone", col.get("Milestone")),
-                      ("scope", col.get("Scope") if "Acceptance" in col else None)]
+                      ("scope", col.get("Scope")), ("criteria", col.get("Acceptance"))]
             i += 1
             while i < len(lines):
                 row = table_cells(lines[i])
@@ -1040,11 +1040,15 @@ def roadmap_cells(text: str):
             if field:
                 yield heading[0], "title", None, None, heading[1]
                 yield heading[0], field, i, 1, cells[1]
+                if field == "acceptance":
+                    yield heading[0], "criteria", i, 1, cells[1]
         i += 1
 
 
 def parse_roadmap(text: str) -> dict[str, dict]:
-    """Issue ID -> {title, risk: (exp, seen), size: (exp, seen), status, acceptance}."""
+    """Issue ID -> {title, risk: (exp, seen), size: (exp, seen), status, acceptance, scope, criteria}.
+    `acceptance` falls back to a Scope column (phases issue bodies); `criteria` is an Acceptance column or key
+    only, and `scope` a Scope column or key only (the epics migration keeps them apart)."""
     issues: dict[str, dict] = {}
     for iid, field, line, _, value in roadmap_cells(text):
         rec = issues.setdefault(iid, {})
@@ -1056,7 +1060,7 @@ def parse_roadmap(text: str) -> dict[str, dict]:
             rec.setdefault("title", strip_md(value))
         elif field == "title":
             rec["title"] = ISSUE_LINK_SUFFIX.sub("", strip_md(value))
-        elif field in ("acceptance", "scope"):
+        elif field in ("acceptance", "scope", "criteria"):
             rec[field] = value.strip().replace("\\|", "|")  # markdown kept: `@scope/pkg` stays code, not a mention
         else:
             rec[field] = strip_md(value)
@@ -1265,8 +1269,8 @@ def cmd_issues(args) -> None:
 # ---------------------------------------------------------------- project framework (claude/frameworks/)
 
 # The "Agent workflow" block names the project's framework: epics, phases or none. A block without the line
-# is none: no roadmap or GitHub-issue rules. The epics lines (ID prefix, Hi areas, Release notes, Extra labels)
-# are in claude/frameworks/epics.md.
+# is none: no roadmap or GitHub-issue rules. The epics lines (ID prefix, Hi areas, Release notes, Extra labels,
+# Report labels) are in claude/frameworks/epics.md.
 FRAMEWORKS = ("epics", "phases", "none")
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DEFAULT_RELEASE_NOTES = ("CHANGELOG.md", "English")
@@ -1294,7 +1298,8 @@ def parse_block(text: str) -> dict:
             "hi_areas": [a for a in split_list(block_line(text, "Hi areas")) if SLUG.match(a)],
             "release_notes": (notes[0], notes[1]) if len(notes) >= 2 else (notes[0], "English") if notes
             else DEFAULT_RELEASE_NOTES,
-            "extra_labels": split_list(block_line(text, "Extra labels"))}
+            "extra_labels": split_list(block_line(text, "Extra labels")),
+            "report_labels": split_list(block_line(text, "Report labels"))}
 
 
 def read_block(top) -> dict:
@@ -1334,8 +1339,8 @@ SCHEME_LABELS = {
     "size:Md": ("77b5f0", "Size Md: one to two sessions"),
     "size:Lg": ("1d76db", "Size Lg: more than two sessions"),
     "type:fix": ("d73a4a", "Something does not work as intended"),
-    "type:user-requested": ("a2eeef", "Asked for by a user"),
-    "type:planned": ("0052cc", "New capability we planned"),
+    "type:user-requested": ("a2eeef", "Came from using the product: playtests, readers, players, users"),
+    "type:planned": ("0052cc", "Came from design or planning"),
     "type:optimization": ("0e8a16", "Same behaviour, faster, cheaper or smaller"),
     "type:infrastructure": ("5319e7", "CI, deploy, hosting, data stores, agent and dev tooling"),
     "type:security": ("b60205", "Vulnerability, secrets, auth or privacy hardening"),
@@ -1353,6 +1358,15 @@ MARKER = "<!-- epics-migrate:{kind} -->"
 PART_OF = r"\bpart\s+of\s*:?\s+#{n}\b"
 HEADING_SCOPE = re.compile(r"^#{1,4}\s*Scope\b", re.I | re.M)
 HEADING_ACCEPTANCE = re.compile(r"^#{1,4}\s*Acceptance\b", re.I | re.M)
+# Milestones are named "vX.Y.Z <value delivered>" (claude/frameworks/epics.md, "Milestones and order").
+MILESTONE_NAME = re.compile(r"^v\d+\.\d+\.\d+\s+\S")
+# Shared Hi areas (claude/frameworks/epics.md, "Risk areas"): every project has agent-ci; an old name maps to one.
+HI_AREA_ALIASES = {"player-data": "personal-data", "deploy-release": "deploy", "publishing": "deploy",
+                   "production": "deploy", "legal-compliance": "legal", "legal-text": "legal", "keys-and-spend": "secrets"}
+HI_AREA_MAYBE = {"data-exposure": "personal-data"}  # shared only when it is about personal data
+ACCEPTANCE_TODO = "To be written when the issue is planned"
+ISSUE_BODIES = "docs/history/issue-bodies/{n}.md"
+ROW_LABELS = ("needs:filipe", "blocked")  # what the Issues table's Labels column sets
 ORDER_LIST = re.compile(r"^#{1,6}\s+.*\b(?:suggested|recommended|execution|work)\s+order\b", re.I | re.M)
 
 
@@ -1513,6 +1527,9 @@ def epic_lines(issue: dict) -> tuple[list[str], int | None, bool]:
         elif not issue["milestone_closed"]:
             lines.append(f"Milestone start: nothing in \"{issue['milestone']}\" is closed yet: check each of its "
                          "issues has a current rating, its roadmap row and its dependencies")
+    if ACCEPTANCE_TODO in issue.get("body", ""):
+        lines.append(f"Acceptance: \"{ACCEPTANCE_TODO}\": the plan writes it; on approval, put it in the issue body "
+                     f"(`gh issue edit {n} --body-file …` in the same command as the first implementation step)")
     links = [f"Closes #{n}"] + ([f"Closes #{epic}" if last else f"Part of #{epic}"] if epic else [])
     lines.append("PR body: " + " / ".join(f"\"{x}\"" for x in links)
                  + (" (last open sub-issue: the PR closes the epic too)" if last else ""))
@@ -1546,12 +1563,21 @@ def roadmap_epics(text: str) -> dict[str, int | None]:
 
 
 def epics_drift(block: dict, state: dict, roadmap_text: str, top: Path | None) -> dict[str, list[list]]:
-    """Each epics drift check (D1-D15) -> rows [issue, detail]. Pure: GitHub state and files are passed in."""
+    """Each epics drift check (D1-D16) -> rows [issue, detail]. Pure: GitHub state and files are passed in.
+    Issues carrying a Report label (opened by automation) are exempt from the per-issue checks."""
     issues = state["issues"]
     by_number = {i["number"]: i for i in issues}
     roadmap = parse_roadmap(roadmap_text or "")
     table_epics = roadmap_epics(roadmap_text or "")
     areas = set(block.get("hi_areas") or [])
+    report = {x.lower() for x in block.get("report_labels") or []}
+
+    def reported(i: dict) -> bool:
+        return any(x.lower() in report for x in i["labels"])
+
+    def settled(i: dict) -> bool:
+        return i["state"] == "CLOSED" and i["reason"] in ("NOT_PLANNED", "DUPLICATE")
+
     epics = {i["number"]: i for i in issues if "epic" in i["labels"] or i["number"] in table_epics.values()}
     epic_by_slug = {}
     for e in epics.values():
@@ -1559,18 +1585,29 @@ def epics_drift(block: dict, state: dict, roadmap_text: str, top: Path | None) -
             if x.startswith("epic:"):
                 epic_by_slug.setdefault(x.split(":", 1)[1], e["number"])
     d: dict[str, list[list]] = {k: [] for k in ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10",
-                                                 "D11", "D12", "D13", "D14", "D15")}
+                                                 "D11", "D12", "D13", "D14", "D15", "D16")}
     open_ms = [m["title"] for m in state["milestones"] if m["state"] == "OPEN"]
     if len(open_ms) > 3:
         d["D1"].append(["-", f"{len(open_ms)} open milestones: {', '.join(open_ms)}"])
+    if "agent-ci" not in areas:
+        d["D7"].append(["block", "Hi areas lack agent-ci (every project has it)"])
+    for area in sorted(areas & set(HI_AREA_ALIASES)):
+        d["D7"].append(["block", f"Hi area {area} has the shared name {HI_AREA_ALIASES[area]}"])
+    for m in state["milestones"]:
+        holds = any(i["milestone"] == m["title"] and i["number"] not in epics and not settled(i) and not reported(i)
+                    for i in issues)
+        if (m["state"] == "OPEN" or holds) and not MILESTONE_NAME.match(m["title"]):
+            d["D16"].append([m["title"], "not named vX.Y.Z <value delivered>"])
     row_of = {}
     for i in issues:
+        if reported(i):
+            continue
         iid = title_id(i["title"])
         if iid:
             row_of.setdefault(iid, []).append(i)
     for i in issues:
         ref = f"#{i['number']}"
-        if i["reason"] in ("NOT_PLANNED", "DUPLICATE") and i["state"] == "CLOSED":
+        if settled(i) or (reported(i) and i["number"] not in epics):
             continue
         want_id = f"{block['prefix']}-{i['number']}" if block.get("prefix") else None
         have_id = title_id(i["title"])
@@ -1642,7 +1679,8 @@ def epics_drift(block: dict, state: dict, roadmap_text: str, top: Path | None) -
         live = [x for x in items if not (x["state"] == "CLOSED" and x["reason"] in ("NOT_PLANNED", "DUPLICATE"))]
         if len(live) > 1:
             d["D14"].append([iid, ", ".join(f"#{x['number']}" for x in live)])
-    allowed = {k.lower() for k in scheme_labels(epic_by_slug, areas)} | {x.lower() for x in block.get("extra_labels") or []}
+    allowed = ({k.lower() for k in scheme_labels(epic_by_slug, areas)} | {x.lower() for x in block.get("extra_labels") or []}
+               | report)
     for label in state["labels"]:
         if label["name"].lower() not in allowed:
             d["D11"].append([label["name"], "label outside the scheme and Extra labels"])
@@ -1655,7 +1693,7 @@ DRIFT_TITLES = {
     "D1": "more than 3 open milestones", "D2": "milestone", "D3": "epic label", "D4": "epic parent",
     "D5": "type label", "D6": "risk and size labels", "D7": "Hi area", "D8": "closed without a PR",
     "D9": "roadmap row or title ID", "D10": "missing roadmap row", "D11": "labels outside the scheme",
-    "D12": "epic issue", "D13": "order list", "D14": "duplicate ID", "D15": "issue body",
+    "D12": "epic issue", "D13": "order list", "D14": "duplicate ID", "D15": "issue body", "D16": "milestone name",
 }
 
 
@@ -1828,6 +1866,16 @@ def cmd_issues_epics(args, project, info, block: dict) -> None:
 
 # ---------------------------------------------------------------- epics: milestone
 
+def release_targets(block: dict) -> list[tuple[str, str]]:
+    """Where a milestone's release notes go: CHANGELOG.md in English always, plus the `Release notes` line's
+    file in its users' language when it names another one (claude/frameworks/epics.md, item 11)."""
+    path, lang = block.get("release_notes") or DEFAULT_RELEASE_NOTES
+    out = [DEFAULT_RELEASE_NOTES]
+    if path != DEFAULT_RELEASE_NOTES[0]:
+        out.append((path, lang))
+    return out
+
+
 def cmd_milestone(args) -> None:
     con = connect()
     project, info = here(con, args.project)
@@ -1853,8 +1901,10 @@ def cmd_milestone(args) -> None:
     done = [i for i in items if i["state"] == "CLOSED" and i["reason"] != "NOT_PLANNED"]
     print(f"{title} ({ms['state'].lower()}): {plural(len(done), 'closed issue')}, {len(still)} open"
           + (f": {', '.join('#' + str(i['number']) for i in still)}" if still else ""))
-    path, lang = block["release_notes"]
-    print(f"\nRelease notes draft for {path} ({lang}); rewrite it by the value delivered, not issue by issue:\n")
+    targets = release_targets(block)
+    print(f"\nRelease notes draft for {' and '.join(f'{p} ({lang})' for p, lang in targets)}; rewrite it by the "
+          "value delivered, not issue by issue" + ("" if len(targets) == 1 else f", in {targets[1][1]} for "
+                                                   f"{targets[1][0]}") + ":\n")
     print(f"## {title}\n")
     by_type: dict[str, list[dict]] = {}
     for i in done:
@@ -1869,8 +1919,9 @@ def cmd_milestone(args) -> None:
             print()
     template = Path(__file__).resolve().parents[2] / "claude" / "templates" / "epics" / "milestone-close.md"
     if template.is_file():
+        users = (f" and in {targets[1][0]} ({targets[1][1]}) for its users" if len(targets) > 1 else "")
         print(template.read_text(encoding="utf-8").replace("<milestone title>", title)
-              .replace("<Release notes path>", path).replace("<language>", lang).rstrip())
+              .replace("<user notes>", users).rstrip())
 
 
 # ---------------------------------------------------------------- epics: migrate (claude/frameworks/epics-migration.md)
@@ -1892,7 +1943,8 @@ def parse_plan(text: str) -> tuple[dict, list[str]]:
     """The proposal file's header and four tables; errors V1 (header) and V2 (tables)."""
     errors: list[str] = []
     header = {"repo": (block_line(text, "Repo") or "").strip("` "), "prefix": (block_line(text, "Prefix") or "").strip("` "),
-              "hi_areas": split_list(block_line(text, "Hi areas")), "extra_labels": split_list(block_line(text, "Extra labels"))}
+              "hi_areas": split_list(block_line(text, "Hi areas")), "extra_labels": split_list(block_line(text, "Extra labels")),
+              "report_labels": split_list(block_line(text, "Report labels"))}
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", header["repo"]):
         errors.append("V1 header: no **Repo:** owner/name")
     if not re.fullmatch(r"[A-Z]{2,4}", header["prefix"]):
@@ -1916,8 +1968,12 @@ def parse_plan(text: str) -> tuple[dict, list[str]]:
         if not cells:
             errors.append(f"V2 tables: section {key} has no table")
             continue
-        if [strip_md(c) for c in cells] != PLAN_COLUMNS[key]:
-            errors.append(f"V2 tables: {key} columns must be {' | '.join(PLAN_COLUMNS[key])}")
+        cols = PLAN_COLUMNS[key]
+        if key == "issues" and [strip_md(c) for c in cells] == cols + ["Labels"]:
+            cols = cols + ["Labels"]  # the optional last column (round 2): needs:filipe and blocked per row
+        if [strip_md(c) for c in cells] != cols:
+            errors.append(f"V2 tables: {key} columns must be {' | '.join(PLAN_COLUMNS[key])}"
+                          + (" (and optionally | Labels last)" if key == "issues" else ""))
             continue
         rows = []
         i += 1
@@ -1929,7 +1985,10 @@ def parse_plan(text: str) -> tuple[dict, list[str]]:
             if all(re.fullmatch(r":?-{3,}:?", c) for c in row if c):
                 continue
             row += [""] * (len(cells) - len(row))
-            rows.append({col: row[n].replace("\\|", "|").strip() for n, col in enumerate(PLAN_COLUMNS[key])})
+            rec = {col: row[n].replace("\\|", "|").strip() for n, col in enumerate(cols)}
+            if key == "issues":
+                rec.setdefault("Labels", "")
+            rows.append(rec)
         tables[key] = rows
     for key in PLAN_COLUMNS:
         if key not in tables and not any(e.startswith(f"V2 tables: {key}") or f"section {key}" in e for e in errors):
@@ -1978,6 +2037,83 @@ def former_id(issue: dict) -> str | None:
     return None
 
 
+def cell_text(cell: str | None) -> str:
+    """A roadmap cell as body text: `<br>` becomes a line break; an empty or dash cell is ""."""
+    text = re.sub(r"<br\s*/?>", "\n", cell or "", flags=re.I).strip()
+    return "" if text in ("", "-", "—") else text
+
+
+# Kept notes (decision 8, round 2): what the old body says that the epics framework made stale.
+STALE_ROADMAP = re.compile(r"roadmap", re.I)
+STALE_WORDS = re.compile(r"source of|\bwins\b|\bmirrors?\b|backlog row|roadmap (?:issue|item|row)", re.I)
+DEPENDS_LINE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*depends on\b", re.I)
+MIRROR_FIELDS = {"expected risk", "expected size", "expected/seen risk", "expected/seen size", "risk", "size",
+                 "depends on", "status", "roadmap status", "category", "phase", "milestone"}
+NOTE_ITEM_TEXT = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$")
+MD_HEADING = re.compile(r"^(#{1,6})\s")
+
+
+def plain_words(text: str) -> str:
+    """Text without Markdown links, emphasis and code marks, lowercased, spaces collapsed: for comparing."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text or "")
+    return re.sub(r"\s+", " ", re.sub(r"[`*_]|- \[[ xX]\]", " ", text)).strip().lower()
+
+
+def kept_notes(body: str, head: str) -> str:
+    """The old body as the new body's `## Notes`, without what went stale: lines that point at the roadmap as
+    the source, `Depends on` lines (Blocked by replaces them), two-column tables that only repeat roadmap
+    attributes, and items or lines already in the new Scope and Acceptance (`head`). Headings left empty go;
+    the rest move one level down, so Notes never holds a second `## Scope` or `## Acceptance`."""
+    ref = plain_words(head)
+    lines = (body or "").strip().splitlines()
+    out, fence, i = [], False, 0
+    while i < len(lines):
+        line = lines[i]
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        if fence or line.lstrip().startswith(("```", "~~~")):
+            out.append(line)
+            i += 1
+            continue
+        cells = table_cells(line)
+        if cells is not None:
+            j = i
+            while j < len(lines) and table_cells(lines[j]) is not None:
+                j += 1
+            rows = [table_cells(x) for x in lines[i + 1:j]]
+            rows = [rw for rw in rows if not all(re.fullmatch(r":?-{3,}:?", c) for c in rw if c)]
+            if not (len(cells) == 2 and rows and all(strip_md(rw[0]).lower() in MIRROR_FIELDS for rw in rows)):
+                out += lines[i:j]
+            i = j
+            continue
+        i += 1
+        if (STALE_ROADMAP.search(line) and STALE_WORDS.search(line)) or DEPENDS_LINE.match(line):
+            continue
+        item = NOTE_ITEM_TEXT.match(line)
+        text = plain_words(item.group(1) if item else line)
+        if not MD_HEADING.match(line) and len(text) >= (6 if item else 20) and text in ref:
+            continue
+        out.append(line)
+    # drop headings whose section is now empty, then move the rest one level down
+    kept, fence = [], False
+    for n, line in enumerate(out):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        h = None if fence else MD_HEADING.match(line)
+        if h:
+            rest = []
+            for nxt in out[n + 1:]:
+                nh = MD_HEADING.match(nxt)
+                if nh and len(nh.group(1)) <= len(h.group(1)):
+                    break
+                rest.append(nxt)
+            if not any(x.strip() for x in rest):
+                continue
+            line = "#" + line if len(h.group(1)) < 6 else line
+        kept.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def has_marker(issue: dict, kind: str) -> bool:
     return any(MARKER.format(kind=kind) in c for c in issue["comments"])
 
@@ -1989,6 +2125,7 @@ class Migration:
         self.plan, self.state, self.repo, self.top, self.block = plan, state, repo, Path(top), block
         h = plan["header"]
         self.prefix, self.areas, self.extra = h["prefix"], h["hi_areas"], h["extra_labels"]
+        self.report = h.get("report_labels") or []
         self.by_number = {i["number"]: i for i in state["issues"]}
         self.rows = {}
         for r in plan["issues"]:
@@ -2031,6 +2168,11 @@ class Migration:
         path = (self.top / cell).resolve()
         return path if path.is_relative_to(self.top.resolve()) else None
 
+    def reported(self, issue: dict) -> bool:
+        """An issue automation opened (a Report label): it needs no row."""
+        report = {x.lower() for x in self.report}
+        return any(x.lower() in report for x in issue["labels"])
+
     def commit_exists(self, sha: str) -> bool:
         return git(self.top, "cat-file", "-e", f"{sha}^{{commit}}") is not None
 
@@ -2040,6 +2182,13 @@ class Migration:
         e, w = self.errors, self.warnings
         if self.plan["header"]["repo"] and self.plan["header"]["repo"].lower() != self.repo.lower():
             e.append(f"V1 header: Repo {self.plan['header']['repo']} is not this checkout's origin {self.repo}")
+        if "agent-ci" not in self.areas:
+            e.append("V1 header: Hi areas must include agent-ci (every project has it)")
+        for a in self.areas:
+            if a in HI_AREA_ALIASES:
+                e.append(f"V1 header: Hi area {a} has the shared name {HI_AREA_ALIASES[a]}; use it")
+            if a in HI_AREA_MAYBE:
+                w.append(f"W5 Hi area {a}: when it is about personal data, use the shared name {HI_AREA_MAYBE[a]}")
         for old in sorted(x for x in self.old_roadmap if x.startswith(f"{self.prefix}-")):
             e.append(f"V14 IDs: {OLD_ROADMAP} has {old}, shaped like a new ID: pick a Prefix the old roadmap never used")
         epics = self.epic_issues()
@@ -2052,7 +2201,7 @@ class Migration:
                 e.append(f"V3 coverage: #{n} has two rows")
             seen.add(n)
         for i in self.state["issues"]:
-            if i["number"] in epics or (i["state"] == "CLOSED" and i["reason"] == "NOT_PLANNED"):
+            if i["number"] in epics or (i["state"] == "CLOSED" and i["reason"] == "NOT_PLANNED") or self.reported(i):
                 continue
             if i["number"] not in self.rows:
                 e.append(f"V3 coverage: #{i['number']} has no row")
@@ -2078,6 +2227,7 @@ class Migration:
                 e.append(f"V7 epic: {slug} needs a Title and a Definition")
         # milestones
         ms_titles = {m["title"] for m in self.state["milestones"]}
+        named = {r["Milestone"] for r in self.rows.values() if r["Milestone"] not in ("", "-")}
         listed = set()
         for m in self.plan["milestones"]:
             act = m["Action"].lower()
@@ -2093,6 +2243,11 @@ class Migration:
                 e.append(f"V8 milestone: {m['Title']!r} does not exist on GitHub (use create)")
             listed |= {m["Title"], m["New title"]}
             final = m["New title"] if act == "rename" and m["New title"] else m["Title"]
+            closed = m["State"].lower() == "closed"
+            if (not closed or final in named) and not MILESTONE_NAME.match(final):
+                e.append(f"V8 milestone: {final!r} must be named vX.Y.Z <value delivered>")
+            if act == "create" and closed and final not in named:
+                e.append(f"V8 milestone: closed {final!r} holds no issue; create a past milestone only for closed issues")
             if final.lower().startswith("phase") or final in [x["Title"] for x in self.plan["epics"]]:
                 w.append(f"W3 milestone {final!r} is named like a phase or an epic; name it by value delivered")
         for t in ms_titles - listed:
@@ -2102,7 +2257,7 @@ class Migration:
             e.append(f"V9 horizon: {len(opened)} milestones would be open: {', '.join(opened)}")
         # labels
         scheme = {k.lower() for k in scheme_labels(self.slugs, self.areas)}
-        extra = {x.lower() for x in self.extra}
+        extra = {x.lower() for x in self.extra + self.report}
         listed_labels = {}
         for r in self.plan["labels"]:
             act, name = r["Action"].lower(), r["Label"]
@@ -2110,7 +2265,7 @@ class Migration:
             if act not in ("rename", "delete", "keep"):
                 e.append(f"V10 labels: action {r['Action']!r} for {name!r}")
             if act == "keep" and name.lower() not in extra:
-                e.append(f"V10 labels: keep {name!r} needs it in Extra labels")
+                e.append(f"V10 labels: keep {name!r} needs it in Extra labels or Report labels")
             if act in ("rename", "delete") and name.lower() in scheme:
                 e.append(f"V10 labels: {name!r} is a scheme label; it cannot be renamed or deleted")
             if act == "rename" and (r["New name"] or "").lower() not in scheme | extra:
@@ -2132,6 +2287,15 @@ class Migration:
             if act not in ISSUE_ACTIONS:
                 e.append(f"V4 action: {ref} action {r['Action']!r}")
                 continue
+            cell = (r.get("Labels") or "").strip()
+            row_labels = [] if cell in ("", "-") else split_list(cell)
+            bad = [x for x in row_labels if x not in ROW_LABELS]
+            if bad:
+                e.append(f"V6 values: {ref} Labels takes needs:filipe, blocked or -, not {', '.join(bad)}")
+            if act == "flag" and cell and "needs:filipe" not in row_labels:
+                e.append(f"V6 values: {ref} is a flag; its Labels keep needs:filipe")
+            if "blocked" in row_labels and "blocked" not in issue["labels"] and not r["Comment"]:
+                e.append(f"V13 comments: {ref} adds blocked; name the blocker in Comment")
             if act == "later" and issue["state"] != "OPEN":
                 e.append(f"V4 action: {ref} is closed; later is for open issues")
             if act == "completed" and issue["state"] != "CLOSED":
@@ -2172,13 +2336,16 @@ class Migration:
                 if cur_epic and r["Epic"] not in cur_epic and not r["Comment"]:
                     e.append(f"V13 comments: {ref} moves from epic {cur_epic[0]} to {r['Epic']}; say why in Comment")
                 body = (r["Body"] or "").strip()
+                is_file = body.lower() not in ("", "roadmap", "keep")
                 needs_body = issue["state"] == "OPEN" and act != "completed" and not (
                     HEADING_SCOPE.search(issue["body"]) and HEADING_ACCEPTANCE.search(issue["body"]))
-                if needs_body and body.lower() in ("", "roadmap"):
-                    rec = self.old_roadmap.get(self.legacy_id(issue) or "")
-                    if not rec or not (rec.get("acceptance") or "").strip(" —-"):
-                        e.append(f"V15 bodies: {ref} has no Scope or Acceptance in {OLD_ROADMAP}; give a Body file or flag it")
-                elif needs_body and body.lower() != "keep":
+                if is_file and body != ISSUE_BODIES.format(n=n):
+                    e.append(f"V15 bodies: {ref} Body file must be {ISSUE_BODIES.format(n=n)}, not {body!r}")
+                elif needs_body and body.lower() in ("", "roadmap"):
+                    rec = self.old_roadmap.get(self.legacy_id(issue) or "") or {}
+                    if not cell_text(rec.get("criteria")):
+                        w.append(f"W6 #{n} has no Acceptance in {OLD_ROADMAP}: its body gets \"{ACCEPTANCE_TODO}\"")
+                elif needs_body and is_file:
                     f = self.body_path(body)
                     text = f.read_text(encoding="utf-8") if f and f.is_file() else ""
                     if not (HEADING_SCOPE.search(text) and HEADING_ACCEPTANCE.search(text)):
@@ -2237,7 +2404,8 @@ class Migration:
             if len(members) < 2 or len(opened_members) > 20:
                 w.append(f"W1 epic {slug} has {len(members)} issues ({len(opened_members)} open)")
         if self.block:
-            for key, mine in (("prefix", self.prefix), ("hi_areas", self.areas), ("extra_labels", self.extra)):
+            for key, mine in (("prefix", self.prefix), ("hi_areas", self.areas), ("extra_labels", self.extra),
+                              ("report_labels", self.report)):
                 theirs = self.block.get(key)
                 if theirs and theirs != mine:
                     w.append(f"W2 AGENTS.md block {key} is {theirs}, the file says {mine}")
@@ -2418,9 +2586,29 @@ class Migration:
             elif act == "not-planned":
                 op = self.comment_op(issue, "not-planned", f"Not planned: {r['Comment']}")
                 ops += [op] if op else []
-            elif act == "flag" and "needs:filipe" not in issue["labels"]:
+            elif act == "flag" and "needs:filipe" not in issue["labels"] and not (r.get("Labels") or "").strip():
                 ops.append((f"#{n}: add label needs:filipe", lambda n=n: gh_write(
                     self.repo, "POST", f"issues/{n}/labels", [("labels[]", "needs:filipe")])))
+            ops += self.row_label_ops(issue, r)
+        return ops
+
+    def row_label_ops(self, issue: dict, r: dict) -> list:
+        """The Labels column: blank leaves needs:filipe and blocked alone; `-` removes both; a list sets exactly
+        those (a flag row always keeps needs:filipe)."""
+        cell = (r.get("Labels") or "").strip()
+        if not cell:
+            return []
+        want = set() if cell == "-" else set(split_list(cell)) & set(ROW_LABELS)
+        if r["Action"].lower() == "flag":
+            want.add("needs:filipe")
+        cur = set(issue["labels"])
+        ops = [(f"#{issue['number']}: remove label {x}",
+                lambda x=x: gh_write(self.repo, "DELETE", f"issues/{issue['number']}/labels/{qlabel(x)}"))
+               for x in ROW_LABELS if x in cur and x not in want]
+        add = sorted(want - cur)
+        if add:
+            ops.append((f"#{issue['number']}: add labels {', '.join(add)}", lambda: gh_write(
+                self.repo, "POST", f"issues/{issue['number']}/labels", [("labels[]", x) for x in add])))
         return ops
 
     def new_body(self, issue: dict, r: dict) -> str | None:
@@ -2432,17 +2620,16 @@ class Migration:
             return None
         if choice.lower() in ("", "roadmap"):
             rec = self.old_roadmap.get(self.legacy_id(issue) or "") or {}
-            acceptance = (rec.get("acceptance") or "").strip()
-            scope = (rec.get("scope") or "").strip()
-            if not acceptance:
-                return None
-            head = f"## Scope\n\n{scope if scope and scope != acceptance else rec.get('title') or issue['title']}\n\n## Acceptance\n\n{acceptance}"
+            title = (r["Title"] or split_title(issue["title"], set(self.old_roadmap))[1]).strip()
+            scope = cell_text(rec.get("scope")) or title
+            head = f"## Scope\n\n{scope}\n\n## Acceptance\n\n{cell_text(rec.get('criteria')) or ACCEPTANCE_TODO}"
         else:
             f = self.body_path(choice)
             head = f.read_text(encoding="utf-8").strip() if f and f.is_file() else ""
             if not head:
                 return None
-        return head + "\n\n## Notes\n\n" + (issue["body"].strip() or f"Scope moved from `{OLD_ROADMAP}` at the epics migration.")
+        notes = kept_notes(issue["body"], head)
+        return head + "\n\n## Notes\n\n" + (notes or f"Scope moved from `{OLD_ROADMAP}` at the epics migration.")
 
     def stage3(self) -> list:
         ops = []
@@ -2493,6 +2680,8 @@ def cmd_migrate(args) -> None:
     if not info:
         die("run inside the project's checkout", 2)
     repo, top = info[1], Path(info[2])
+    if args.show_body is not None and args.yes:
+        die("--show-body is read-only; leave out --yes", 2)
     path = Path(args.plan)
     if not path.is_absolute():
         path = Path.cwd() / path
@@ -2505,6 +2694,13 @@ def cmd_migrate(args) -> None:
     mig.errors[:0] = errors
     if not errors:
         mig.validate()
+    if args.show_body is not None:  # read-only: the body this run would write for one issue
+        issue, row = mig.by_number.get(args.show_body), mig.rows.get(args.show_body)
+        if not issue or not row:
+            die(f"#{args.show_body} has no row in {args.plan}", 2)
+        body = mig.new_body(issue, row) if row["Action"].lower() in WORK_ACTIONS else None
+        print(body if body is not None else f"#{args.show_body} keeps its body")
+        return
     for w in mig.warnings:
         print(f"warning: {w}")
     if mig.errors:
@@ -4381,7 +4577,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--write", action="store_true", help="update the roadmap file in the working tree")
 
     p = add("issues", cmd_issues, "the checkout's roadmap against the repo's GitHub issues (titled \"<ID>: <title>\"): "
-            "a read-only drift report (phases, or the epics checks D1-D15); --create (phases) or --new, "
+            "a read-only drift report (phases, or the epics checks D1-D16); --create (phases) or --new, "
             "--new-epic, --move (epics) write, each a dry run until --yes")
     p.add_argument("ids", nargs="*", metavar="ID", help="with --create: only these roadmap IDs")
     p.add_argument("--create", action="store_true", help="phases: list the issues to create for rows not done and without one")
@@ -4406,6 +4602,8 @@ def build_parser() -> argparse.ArgumentParser:
             "to the checkout's GitHub repo; a dry run until --yes; never closes an issue or a milestone")
     p.add_argument("--plan", required=True, help="the proposal file, e.g. docs/history/epics-migration.md")
     p.add_argument("--yes", action="store_true", help="make the changes the dry run lists")
+    p.add_argument("--show-body", type=int, metavar="N", help="print the body migrate would write for issue N "
+                   "(writes nothing)")
     p.add_argument("--project")
 
     p = add("milestone", cmd_milestone, "epics: a milestone's open and closed issues, a release-notes draft and the "
