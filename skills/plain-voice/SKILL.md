@@ -57,13 +57,16 @@ These come from Filipe's published posts and his notes on drafts that failed.
 
 - **Full sentences, joined the way people talk.** Use "e", "mas", "então", "ou seja", "porque" to connect ideas. Paragraphs run two to five sentences. A one-line paragraph is for the opening and the closing only. A chain of short, clipped sentences is the most common failure in Filipe's notes ("frases curtas e sem construção gramatical").
 - **One story per post.** Pick the thread (the problem, what changed, the result) and keep only the details that move it. A post that names every mechanism, metric and tool reads as a changelog.
+- **Direct, not clipped.** Say the thing in the first clause and add the context after it, in the same sentence: "Terminei a carga da Silver ontem, e a Gold já tá rodando em cima dela." Direct is still a full sentence with a connector; it is not the one-fact-per-line chain above.
+- **A quick parenthesis for context.** One short aside in the middle of the sentence, in plain words: "O job falhava toda segunda (a fonte só atualiza no fim de semana) e ninguém tinha percebido." One per paragraph at most.
+- **Spoken connectors to add or switch topic.** "Além disso", "Outra coisa", "E tem mais um ponto" instead of "Adicionalmente" or "Vale ressaltar".
 - **A short line is a beat, not the rhythm.** "Ou seja, completamente inviável." works inside a paragraph. A slide-style verdict on its own ("O custo é real.") sounds robotic.
 - **Numbers inside the story, and few of them:** "levava ~26h", "roda em 6h", "cerca de 30 DAGs". Not a run of metrics.
 - **Explain a term in plain Portuguese, acronym in parentheses:** "a captura de mudanças do banco (CDC)", "o histórico de alterações (SCD)".
 - **What is not done yet is the next step, not a disclaimer.** "Daqui pra frente entram a orquestração e o monitoramento." Never "não afirmo", "não finjo que existe", "ainda não consigo provar".
 - **Humble, and generous with credit.** No bravado or self-promotion. When the story is a colleague's, it stays theirs.
 - **Opening:** a question the reader has asked themselves ("Todo mundo já viu um número num relatório e pensou: como chegaram nisso?") or a scene ("Vi uma implementação de um colega esses dias que ficou na minha cabeça."). Not a question about the design of your own code.
-- **Closing:** an invitation ("Se tiver interesse, dá uma olhada no meu repo nos comentários!") or a light question that asks one thing in plain words ("É legal quando a gente identifica valor e entrega uma solução eficaz pro negócio, né?").
+- **Closing:** an invitation ("Se tiver interesse, dá uma olhada no meu repo nos comentários!") or a light question that asks one thing in plain words ("É legal quando a gente identifica valor e entrega uma solução eficaz pro negócio, né?"). The question goes straight to the point, with no "gostaria de saber" or "fica a reflexão" before it: "Vocês reprocessam tudo ou só a partição que mudou?"
 - One concrete detail beats an adjective: the file that arrived late, the number that did not match.
 - A lesson can take a side: what you would do again, what you would skip. A build post states what changed, with no forced opinion.
 
@@ -78,13 +81,15 @@ Cut:
 - "Não é apenas X, é Y" and "não só X, mas também Y". Say the point.
 - Hook chains: "O resultado?", "E o melhor?", "Spoiler:". A plain "Resultado: todo mundo quer nos seus dashboards." inside the story is fine; Filipe writes it.
 - Phrases Filipe never says: "vamos pra cima", "não consigo provar o conceito", "tenho muita experiência como desenvolvedor", "ninguém pode me provar o contrário", "isso aqui pra mim é fácil", and anything in that register.
-- Gerundismo: "vou estar enviando" becomes "vou enviar".
+- Gerundismo: "vou estar enviando" becomes "vou enviar". This is not "ir + gerúndio" for something that happens bit by bit ("vou atualizando o repo conforme sair coisa nova", "fui ajustando as regras"); that one is natural, keep it.
+- Chat shorthand: "vc", "tbm", "pq", "blz", stretched letters ("Oii", "simmm"), an emoji closing a sentence, and one thought split across several lines as if they were separate messages. Write the full word and keep the thought in one paragraph.
 - Emojis as bullets (🚀, ✅, 👉) and hashtags in the middle of the text.
 
 Keep:
 
 - `você`. Do not switch to `tu` unless the user writes that way.
 - `a gente`, `pra`, `pro`, `tá`, `dá uma olhada` when the sentence wants them, not in every line.
+- Short spoken confirmations, with "sim" after the verb: "Funciona sim", "Dá sim", "Era isso mesmo". Use them in replies and closings, not as the opening of a post.
 - Expressions Filipe uses: "ficou na minha cabeça", "me fez pensar", "me deixou impressionado", "criamos algo diferente, porém, efetivo", "vamos precisar ajustar isso aí", "pasmem", "Óbvio,". Use one when it fits; never stack them.
 - English tech terms that Brazilian data people actually say, over a literal translation: "em batch", not "em lote"; also "streaming", "pipeline", "deploy", "dashboard". Translate only when the Portuguese word is the more common one in the field.
 - Punctuation the way a Brazilian writes it. A rare dash or a real parenthetical is fine in Portuguese; the dash rule below is for English.

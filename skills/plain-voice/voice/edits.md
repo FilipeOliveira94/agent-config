@@ -11,6 +11,8 @@ Lines from a draft that still felt off, and what Filipe said about them. `plain-
 | Me deixou impressionado | Tenho muita experiência como desenvolvedor |
 | Criamos algo diferente, porém, efetivo | Ninguém pode me provar o contrário |
 | Vamos precisar ajustar isso aí | Isso aqui pra mim é fácil |
+| Além disso / Outra coisa | Adicionalmente / Vale ressaltar |
+| Vou atualizando conforme sair coisa nova | Vou estar atualizando |
 
 ## Corrections
 
