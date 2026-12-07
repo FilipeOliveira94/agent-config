@@ -394,6 +394,20 @@ class FlowBase(unittest.TestCase):
 
 
 class Flow(FlowBase):
+    def test_pr_text_file_left_in_git_folder_is_still_used(self):
+        legacy = self.repo / ".git" / "change-ledger-7.md"
+        legacy.write_text("## Questions and decisions\n\n- plan approved: as proposed\n", encoding="utf-8")
+        self.assertEqual(cl.notes_file(self.repo, 7), legacy.resolve())
+        self.assertEqual(cl.notes_file(self.repo, 8), self.repo.resolve() / "change-ledger-8.md")
+        (self.repo / "change-ledger-7.md").write_text("copied\n", encoding="utf-8")  # a copy at the top wins
+        self.assertEqual(cl.notes_file(self.repo, 7), self.repo.resolve() / "change-ledger-7.md")
+
+    def test_exclude_notes_is_idempotent(self):
+        cl.exclude_notes(self.repo)
+        cl.exclude_notes(self.repo)
+        text = (self.repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertEqual(text.splitlines().count(cl.NOTES_EXCLUDE), 1)
+
     def test_issue_cycle_from_start_to_merge(self):
         out = self.run_cli("start", "--issue", "p1-03", "--title", "Account signup", "--kind", "feat",
                            "--risk", "med", "--size", "Md", "--model", "claude-opus-5-5")
@@ -401,6 +415,10 @@ class Flow(FlowBase):
         self.assertIn("Open PRs: none", out)  # the brief comes with it
         notes = Path(re.search(r"PR text: (\S+)", out).group(1))
         self.assertEqual(notes.read_text(encoding="utf-8"), "## Questions and decisions\n\n")
+        # at the checkout's top, not under .git/ (Claude Code asks before each write there), and git-ignored
+        self.assertEqual(notes, self.repo.resolve() / "change-ledger-1.md")
+        status = subprocess.run(["git", "-C", str(self.repo), "status", "--porcelain"], capture_output=True, text=True)
+        self.assertNotIn("change-ledger", status.stdout)
         self.assertIn("already open", self.run_cli("start", "--issue", "P1-03", "--title", "Account signup"))
         r = self.row()
         self.assertEqual((r["profile"], r["thread"], r["effort"], r["exp_risk"], r["exp_size"], r["seen_risk"]),
