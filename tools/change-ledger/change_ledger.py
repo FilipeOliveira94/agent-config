@@ -3527,10 +3527,36 @@ def fmt_num(value: float | None, digits: int = 1) -> str:
 
 # ---------------------------------------------------------------- the PR text
 
+NOTES_EXCLUDE = "change-ledger-*.md"
+
+
 def notes_file(cwd, cid: int) -> Path | None:
-    """A change's PR text file, in the checkout's git folder: never committed, kept when a conversation is compacted."""
-    gitdir = git(cwd, "rev-parse", "--absolute-git-dir")
-    return Path(gitdir) / f"change-ledger-{cid}.md" if gitdir else None
+    """A change's PR text file, at the checkout's top: git-ignored through info/exclude, kept when a conversation
+    is compacted. Not in the git folder: Claude Code asks for approval before every write under .git/. A file an
+    older version left in the git folder is still used while it exists."""
+    top = git(cwd, "rev-parse", "--show-toplevel")
+    if not top:
+        return None
+    name = f"change-ledger-{cid}.md"
+    path, gitdir = Path(top) / name, git(cwd, "rev-parse", "--absolute-git-dir")
+    legacy = Path(gitdir) / name if gitdir else None
+    return legacy if legacy and legacy.is_file() and not path.exists() else path
+
+
+def exclude_notes(cwd) -> None:
+    """Keep PR text files out of `git status` in every worktree of the clone (info/exclude is shared)."""
+    found = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+    if not found:
+        return
+    path = Path(found)
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if NOTES_EXCLUDE not in text.splitlines():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + ("" if not text or text.endswith("\n") else "\n") + NOTES_EXCLUDE + "\n",
+                            encoding="utf-8")
+    except OSError as err:
+        warn(f"{path}: could not add {NOTES_EXCLUDE} ({err}); keep the PR text file out of commits")
 
 
 def md_section(text: str, heading: str) -> list[str] | None:
@@ -3745,6 +3771,7 @@ def cmd_start(args) -> None:
     print("\n".join(dev_lines(con.execute("SELECT * FROM v_changes WHERE id = ?", (cid,)).fetchone(), model, effort)))
     notes = notes_file(info[2], cid) if info else None
     if notes:
+        exclude_notes(info[2])
         if not notes.exists():
             notes.write_text(f"## {NOTES_HEADING}\n\n", encoding="utf-8")
         print(f"PR text: {notes} (one line under \"{NOTES_HEADING}\" for each question, plan answer, "
