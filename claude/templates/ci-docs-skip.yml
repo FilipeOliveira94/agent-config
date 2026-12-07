@@ -19,7 +19,9 @@
 # (release, image, deploy jobs). Give its test and check jobs this `if:`:
 #     if: >-
 #       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+#       github.event_name == 'merge_group' ||
 #       (github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true')
+# The skip is only safe while `ci` is a required check under that protection.
 #
 # Rules:
 # - Skip required checks at job level only. Never `paths-ignore` or `paths` on
