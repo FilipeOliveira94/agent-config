@@ -13,7 +13,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Copied by hand into a new project |
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
 | `claude/templates/pr-text.yml` | The PR-text check of the epics framework: a PR names its issue and its epic ("PRs and links" in `claude/frameworks/epics.md`); reads the prefix from `AGENTS.md` | Copied unchanged to `.github/workflows/pr-text.yml` |
-| `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
+| `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs, the job shape that keeps billed minutes down, and the `ci` aggregate required check ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
 | `claude/settings.fragment.json` | Default model and effort (Opus 5.5 at medium), Opus as the fallback model, Fable at high effort when chosen | Merged into `~/.claude/settings.json` |
 | `tools/skill-export/` | `export_claude_ai.py`, which builds the claude.ai copy of a skill ("Skills in the Claude app") | Run by hand, not linked |
 | `tools/change-ledger/` | `change-ledger`, the local database of changes per project: command, HTML report template, tests | Linked as `~/.local/bin/change-ledger` |

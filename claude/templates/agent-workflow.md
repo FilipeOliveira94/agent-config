@@ -16,6 +16,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Extra labels:** (epics, optional) labels kept outside the scheme, for example `dependencies`
 - **Report labels:** (epics, optional) labels that automation puts on the issues it opens, for example `gate-drop`; those issues skip the per-issue drift checks
 - **Roadmap rows:** (optional) `phase` (the default: issue PRs leave roadmap rows alone; the phase-end PR, or the milestone-end PR under `epics`, sets Status) or `per issue` (each issue PR sets its own row's Status)
+- **Actions minutes:** `public (free)` or `private (quota)`; for a private repo, add whether branch protection requires branches to be up to date, for example `private (quota), up to date required` (the rules are "Minute budget" in `workflow.md`)
 - **CI docs list:** (optional) the default from "CI" in `workflow.md`, the paths added or removed, or "none" (heavy jobs run on every PR)
 - **Shared resources:** (optional) what parallel worktrees must not share, such as a dev database, a fixed port or a cache folder, and how each one gets its own; or "none"
 
@@ -32,6 +33,7 @@ aconta:
 - Skip review: none
 - Model exceptions: none
 - Roadmap rows: per issue
+- Actions minutes: private (quota), up to date required
 
 pedsletter:
 - Profile: reviewed
