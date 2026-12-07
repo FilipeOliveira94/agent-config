@@ -13,3 +13,4 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Extra reviewers:** none
 - **Skip review:** none. Changes under `skills/` and `claude/` change how agents work, so they get `code-reviewer` like code, not the docs-only skip. README.md, AGENTS.md and LICENSE are docs.
 - **Model exceptions:** none
+- **Actions minutes:** public (free)

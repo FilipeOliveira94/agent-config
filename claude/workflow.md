@@ -141,11 +141,21 @@ Each project's "Agent workflow" block names the project-management framework tha
 
 ## CI
 
-- Each project's PR workflow starts with a `changes` job that lists the PR's files against its base. The heavy jobs (tests, build, lint) have `needs: changes` and run only when a file outside the docs list changed. The template is `claude/templates/ci-docs-skip.yml`.
-- The docs list: `**/*.md`, `docs/**`, `.claude/**`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`. Everything else runs the full CI, including workflow files, lockfiles and config. Pushes to `main` always run everything.
-- Skip at job level, never with a workflow `paths-ignore`: a skipped job still reports a check, while a filtered workflow reports none, and a required check that never reports stays pending.
-- A skipped check counts as green under "Merge handoff". `changes` is itself a required check; when it fails it stays red, so the PR is not ready. A skipped matrix job reports one check without its matrix suffix, so a required matrix leg needs an aggregate job, with `if: always()` and failing on a failed leg, as the required check instead (example in the template).
+- Each project's PR workflow starts with a `changes` job that lists the PR's files against its base. The other jobs (tests, build, the short checks) have `needs: changes` and run only when a file outside the docs list changed. The template is `claude/templates/ci-docs-skip.yml`.
+- The docs list: `**/*.md`, `docs/**`, `.claude/**`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`. Everything else runs the full CI on a PR, including workflow files, lockfiles and config. What runs on pushes to `main` is in "Minute budget" below.
+- Skip required checks at job level, never with a workflow `paths-ignore` or `paths`: a skipped job still reports a check, while a filtered workflow reports none, and a required check that never reports stays pending. A workflow that is not a required check, such as a dependency audit, may filter by path.
+- A skipped check counts as green under "Merge handoff". The required check is an aggregate job (`ci` in the template) that needs `changes` and every heavy job, runs with `if: always()`, and fails when any of them failed or was cancelled; so a failed `changes` keeps the PR not ready. The aggregate also covers matrix jobs, whose skipped legs report one check without the matrix suffix.
 - A project's "Agent workflow" block may narrow, extend or opt out of the docs list in a `CI docs list:` line, for example when its `.md` files are built site content, prompts or test fixtures.
+
+### Minute budget
+
+Actions runs in private repos spend the account's included minutes (GitHub Pro: 3,000 Linux minutes a month); public repos run free. Each project's "Agent workflow" block says which in an `Actions minutes:` line, and for a private repo whether branch protection requires branches to be up to date before merging. The rules marked "private" apply only to private repos.
+
+- **Push habits (private).** Run the project's local CI target before the first push. Push once per round of fixes, not once per fix. Make no throwaway commits that only exist to try something on the runner, unless the acceptance needs one. Take job timings (for a `timeout-minutes`, say) from the existing run history (`gh run list`, `gh run view <id> --json jobs`) before making new runs to measure.
+- **Job shape.** GitHub bills each job rounded up to a whole minute, so a 10-second job costs a minute. Short checks (lint, format, secret scan, rule checks) are steps of one job, each with its own step name and failure message, not jobs of their own. A separate job is for heavy work that runs in parallel, a different runner or permissions, or a check that must report on its own. The template shows the shape.
+- **Pushes to `main`.** Public repos, and private repos without "require branches to be up to date", run everything on `main`: nothing guarantees the PR tested the merged tree. A private repo whose branch protection requires up-to-date branches, with the aggregate `ci` as a required check, runs on `main` only what a merge can change by itself, such as release, image and deploy jobs, and does not re-run the tests the PR already passed. `schedule` and `workflow_dispatch` still run everything.
+- **Dependency audits** run when a lockfile or dependency manifest changes, plus a weekly `schedule` and `workflow_dispatch`, not on every PR and push. They are not a required check, so their workflow may use `paths:` (example in the template).
+- **Self-hosted runners** are for private repos only. Each runner is ephemeral (one job, then gone), never runs fork PRs, and is isolated from production: no production network, hosts or credentials. aconta's ACO-257 is the reference setup.
 
 ## Code index
 
