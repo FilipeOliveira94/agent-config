@@ -157,13 +157,7 @@ Actions runs in private repos spend the account's included minutes (GitHub Pro: 
 - **Dependency audits** run when a lockfile or dependency manifest changes, plus a weekly `schedule` and `workflow_dispatch`, not on every PR and push. They are not a required check, so their workflow may use `paths:` (example in the template).
 - **Self-hosted runners** are for private repos only. Each runner is ephemeral (one job, then gone), never runs fork PRs, and is isolated from production: no production network, hosts or credentials. aconta's ACO-257 is the reference setup.
 
-## Code index
+## Code search
 
-CodeGraph keeps a local graph of symbols and calls in `.codegraph/` for open-data-platform, aconta and pedsletter. The static sites (dra-victoria-laufer, filipeoliveira-hub) and the asset repos have none. Setup is in agent-config's README.
-
-- In a checkout with `.codegraph/`, ask `codegraph_explore` first about structure: where something is defined, who calls it, what a change reaches. Call it directly in the main thread; one call usually replaces an Explore subagent. Treat the source it returns as read.
-- Use Read and Grep, and the Explore subagent for a large search, for what it does not index (SQL, dbt models, YAML, Markdown, config), for log hunts, and in a checkout without `.codegraph/`, such as an issue worktree.
-- A reply with a staleness banner names files that changed since the last sync: Read those files.
-- Subagents get no MCP tools. A reviewer runs the CLI through Bash: `codegraph callers <symbol>`, `codegraph impact <symbol>`, `codegraph explore "<question>"`.
-- Never read `.codegraph/` itself; a `permissions.deny` rule blocks it.
-- Context Mode is not installed (decision of 2026-11-25): its hooks cut tool output inside reviewer subagents, and its sandbox runs commands that `bash-policy.py` never sees. Long output still goes through `tail`, `grep` or a filter.
+- Use Grep and Read, and the Explore subagent for a large search. No code index or context tool is installed; the README's "Code index and context tools" section says why. Do not propose one again without new evidence.
+- Long output still goes through `tail`, `grep` or a filter.

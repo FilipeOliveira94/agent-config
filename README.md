@@ -115,22 +115,12 @@ The data lives in `~/.local/share/change-ledger/ledger.db` (set `CHANGE_LEDGER_D
 - **Tests:** `python3 -m unittest discover -s tools/change-ledger` and `python3 -m unittest discover -s tools/templates` (the PR-text check's script).
 - **Remove:** delete `~/.local/bin/change-ledger` and the `change-ledger` data folder.
 
-## CodeGraph (code index)
+## Code index and context tools
 
-A local symbol and call graph for the repos with real code: open-data-platform, aconta, pedsletter. The routing rules are the "Code index" section of `claude/workflow.md`. Setup in WSL, done once:
+Neither tool below is installed. Agents search code with Grep, Read and the Explore subagent ("Code search" in `claude/workflow.md`).
 
-```bash
-npm i -g @colbymchenry/codegraph            # Node 20 to 24
-ln -sfn "$(npm prefix -g)/bin/codegraph" ~/.local/bin/codegraph
-codegraph telemetry off
-claude mcp add-json -s user codegraph \
-  '{"type":"stdio","command":"/home/filipe/.local/bin/codegraph","args":["serve","--mcp","--no-telemetry"],"alwaysLoad":true}'
-cd ~/<repo> && codegraph init --local-only --yes   # per repo; nothing shows in git status
-```
-
-`~/.claude/settings.json` allows `mcp__codegraph__*` and the read-only CLI commands (`explore`, `callers`, `callees`, `impact`, `status`, `query`, `affected`), and denies `Read(**/.codegraph/**)`. The installer's own `codegraph install` is not used, so it never edits `CLAUDE.md` or the permissions. A T3 worktree is a separate folder with no index; run `codegraph init --local-only` there only when that thread needs the graph. Remove with `codegraph uninit` per repo, `claude mcp remove -s user codegraph` and `npm rm -g @colbymchenry/codegraph`.
-
-Context Mode (mksglu/context-mode) was evaluated and not installed on 2026-11-25: it needs Node 24.15, its hooks shorten output inside reviewer subagents with no setting to turn that off, and its sandbox runs commands outside `bash-policy.py`.
+- **CodeGraph** (@colbymchenry/codegraph, a symbol and call graph served over MCP) was installed on 2026-11-25 and removed on 2026-12-08. Issue threads run in worktrees, which had no index, and the rules sent them to Grep there. Reviewers never ran its CLI. From 2026-11-25 to 2026-12-08, 23 of about 580 sessions in the indexed repos called it. The repos are small (100 to 260 indexed files) and much of open-data-platform is SQL and YAML, which it does not index, so Grep and Read cost little more. Its `alwaysLoad` MCP server put its instructions into every session's context.
+- **Context Mode** (mksglu/context-mode) was evaluated and not installed on 2026-11-25: it needs Node 24.15, its hooks shorten output inside reviewer subagents with no setting to turn that off, and its sandbox runs commands outside `bash-policy.py`.
 
 ## Projects
 

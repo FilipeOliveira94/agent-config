@@ -19,7 +19,7 @@ The caller passes the base branch and what the change is meant to do (the issue 
 1. The whole change against the base: `git diff <base>...HEAD`, plus `git diff HEAD` and `git status --porcelain` for uncommitted and untracked files. Read untracked files in full. Plain `git diff` alone misses committed, staged and new files.
 2. The project's rules: `AGENTS.md`, `CLAUDE.md`, `.claude/rules/*.md`, and the files they import or tell you to read first (aconta's `context.md`, for example). A broken hard rule is a critical issue.
 3. The project's checklist, `.claude/review-checklist.md`, when it exists. Check every item in it against the change.
-4. Callers and callees of changed functions when the change alters a contract. In a repo with a `.codegraph/` folder, `codegraph callers <symbol>` and `codegraph impact <symbol>` through Bash list them; otherwise use Grep.
+4. Callers and callees of changed functions when the change alters a contract; find them with Grep.
 
 ## What to look for
 
