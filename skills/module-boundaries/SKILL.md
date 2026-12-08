@@ -19,7 +19,7 @@ New code goes next to those owners. If the issue needs a new owner, say so in th
 
 ## 2. Find every copy
 
-List each place that performs the same operation before changing any of them. In a repo with `.codegraph/`, ask `codegraph_explore` ("who calls X", "where is Y done"); otherwise use Grep. A fix that reaches one copy and misses another is the bug this skill exists to prevent.
+List each place that performs the same operation before changing any of them. Use Grep ("who calls X", "where is Y done"). A fix that reaches one copy and misses another is the bug this skill exists to prevent.
 
 ## 3. Decide whether to extract
 
