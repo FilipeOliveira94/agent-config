@@ -160,7 +160,12 @@ Actions runs in private repos spend the account's included minutes (GitHub Pro: 
 - **Dependency audits** run when a lockfile or dependency manifest changes, plus a weekly `schedule` and `workflow_dispatch`, not on every PR and push. They are not a required check, so their workflow may use `paths:` (example in the template).
 - **Self-hosted runners** are for private repos only. Each runner is ephemeral (one job, then gone), never runs fork PRs, and is isolated from production: no production network, hosts or credentials. aconta's ACO-257 is the reference setup.
 
-## Code search
+## Context size
 
-- Use Grep and Read, and the Explore subagent for a large search. No code index or context tool is installed; the README's "Code index and context tools" section says why. Do not propose one again without new evidence.
-- Long output still goes through `tail`, `grep` or a filter.
+Every model call re-reads the whole conversation, so the cost of a thread grows with the number of calls and the size of what each one adds.
+
+- **Fewer calls.** Send independent reads, edits and checks together in one message. Use `Write` for a new file or one whose larger part changes, not a run of `Edit` calls. Chain the checks in one Bash call (`make -k lint test 2>&1 | tail -n 60`). No Bash call that only changes into the directory you are already in.
+- **Small output.** Read errors and logs through `tail -n <N>` or a `grep -n -m <N>` for the error, never `head`, which cuts off the failure at the end. Read a file with `Read` offset and limit, or a narrow `sed -n` range found by a grep for line numbers, not whole. Use `grep -m` or `-l` on broad searches.
+- **Search.** Use Grep and Read, and the Explore subagent only for a broad "where is X" search across the repo, not for files you are about to edit (you would read them twice). No code index or context tool is installed; the README's "Code index and context tools" section says why. Do not propose one again without new evidence.
+- **Images.** Never `Read` a screenshot to check something a value or text can answer. Browser proof runs in a subagent that returns text and file paths (`browser-proof`).
+- **Compaction** happens only at `issue-cycle`'s "Compaction points", where the state is on disk.

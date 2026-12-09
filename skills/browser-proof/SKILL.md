@@ -7,6 +7,20 @@ description: "Proves a change that a person sees or does in a browser: turns the
 
 A green test suite says the code does what the tests ask. It does not say the page works for the person who opens it. This skill is issue-cycle's "look at that surface" for web work. It never replaces the project's checks: run them too.
 
+## 0. Who runs what
+
+Screenshots and page snapshots are large, and every later call in a thread re-reads them. So the browser work runs in a subagent and the dev's thread gets back text only.
+
+- **The dev** writes the statements (step 1), starts the project's server from its own checkout (a server started inside the subagent dies with it) and records the commit, the branch and the URL.
+- **The dev then starts one foreground `general-purpose` subagent** (`Agent`, `run_in_background: false`) with a brief: "Run steps 2 to 5 of the `browser-proof` skill and return what its step 0 asks for", plus the statements, the URL and port, the commit, the checkout path, the evidence folder, the viewports and locales, and the fixture account. The subagent edits nothing in the repository.
+- **The subagent returns text only:**
+  - the statement table, with `passed`, `failed` or `untested` for every statement in the brief; a statement it could not run is `untested` with the reason, never left out;
+  - the absolute path of each screenshot and of `assertions.md`;
+  - the step 4 findings (console, requests, 390 px, keyboard);
+  - for each `failed` or `untested` statement: the steps it took, what it expected and what the page showed (as text from the page), the console errors and failed requests, and the screenshot path.
+- **The dev never `Read`s a screenshot.** The one exception: open one specific screenshot to diagnose a failure the text did not explain. To show the evidence, the final reply embeds each screenshot by absolute path with Markdown image syntax (`![02 saves on reload](/home/…/02-saves-on-reload-passed.png)`); T3 shows it to Filipe without it entering the model's context.
+- **After a fix**, a new subagent re-checks the failed statements and every statement on a page the fix touched. The table in the PR comes from a run on the PR's final commit.
+
 ## 1. Statements before the browser
 
 Before opening the page, turn each acceptance criterion into statements a person could check on screen:
@@ -22,7 +36,7 @@ For a bug fix, reproduce the failure on the code before your change (the base br
 
 Parallel threads and worktrees share this machine, so the server on a port may be serving another branch.
 
-- Start the project's own dev or preview command from this checkout.
+- The dev starts the project's own dev or preview command from this checkout (step 0); the subagent only checks it.
 - Confirm the listener: `ss -ltnp "sport = :<port>"`, then `ps -p <pid> -o args=` shows this checkout's path.
 - Record `git rev-parse --short HEAD`, the branch and the URL.
 
@@ -35,6 +49,8 @@ Use the first one available:
 3. The `playwright` CLI installed for the user (`~/.local/bin/playwright`), with a throwaway script kept outside the repo.
 
 Never add Playwright or another browser dependency to a project for this. Look at the screen before marking a statement: `passed` means you saw it.
+
+Keep each capture small: a screenshot of the element or the viewport that shows the state, not the full page. A statement that only needs a value (a text, a count, an attribute, a computed style) is checked with `preview_evaluate` or a text snapshot, with no image at all; reading the value from the live page counts as seeing it.
 
 ## 4. Checks the statements usually miss
 
@@ -56,7 +72,7 @@ Keep the evidence outside the repository, so no project needs a `.gitignore` cha
 
 ## 6. Into the PR
 
-Paste the statement table from `assertions.md` into the PR's checks section as text, with the evidence folder path. Do not upload screenshots or video anywhere: local files never go to external hosts. Filipe can attach media by hand. `po-reviewer` can cite the table as proof that a UI behavior was exercised.
+The dev pastes the statement table the subagent returned into the PR's checks section as text, with the evidence folder path. Do not upload screenshots or video anywhere: local files never go to external hosts. Filipe can attach media by hand. `po-reviewer` can cite the table as proof that a UI behavior was exercised.
 
 ## Guardrails
 
