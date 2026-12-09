@@ -52,7 +52,7 @@ The hook runs on every Bash call, so open sessions use the new file at once. Res
 
 Rush mode stays on in a project while `AGENTS.md` on its main checkout's `origin/main` ref has the `Rush mode` line. When the PR that removes the line merges, pull (or fetch) that main checkout.
 
-The merge rule is a guard rail against mistakes, not a security boundary. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, or an agent that clones a rush-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook.
+The merge rule is a guard rail against mistakes, not a security boundary. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), or an agent that clones a rush-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook.
 
 ## Skills
 

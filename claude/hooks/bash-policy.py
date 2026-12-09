@@ -10,7 +10,8 @@ Fail-open to the normal Claude Code flow on any internal error, except for PR me
 origin/<branch> has a `- **Rush mode` line in its "Agent workflow" section ("Roles" in ~/.agents/claude/workflow.md).
 Every other merge (subagents, worktrees, other flags, gh api merges, merges hidden in quotes or heredocs) is
 denied, and this rule fails closed. Not covered: gh aliases, scripts or make targets that merge, a
-`gh api graphql -F query=@file`, and an agent that clones a rush-mode repo to merge from the clone.
+`gh api graphql -F query=@file`, a command built entirely from variables or encoded strings, a hand-moved
+origin ref, and an agent that clones a rush-mode repo to merge from the clone.
 
 2026-12-07: cut false positives found in T3 approval data (previous version: .bak-20261207):
 - .env files ask only when a command reads, prints or copies them; loading one into a process
@@ -153,9 +154,12 @@ def env_file_read(cmd):
 # PR merges. Deny unless rush_merge() allows it; this rule fails closed (2026-12-09).
 # With the settings.json deny gone this is the only guard, so detection is deliberately wide: it reads the raw
 # command (heredocs and quoted text included, since `$(…)`, backticks and `| bash` run them), after undoing
-# line continuations, quote characters and $IFS, and it does not need `gh` in command position.
+# line continuations, quote characters and $IFS. Any `pr` word whose subcommand (after -R/--repo and other
+# flags) is `merge` or built at run time counts; `gh` need not be in command position.
 # Text that only mentions a merge is denied too: put it in a file (`--body-file`, `git commit -F`).
-MERGE = re.compile(r'\bpr\s+merge\b|/pulls/[^/\s]+/merge\b|mergePullRequest|enablePullRequestAutoMerge', re.I)
+MERGE_API = re.compile(r'/pulls/[^/\s]+/merge\b|mergePullRequest|enablePullRequestAutoMerge', re.I)
+# each `pr` word and the rest of its segment; the first token after its flags is gh's subcommand
+PR_REST = re.compile(r'\bpr\b(?=([^;&|\n]*))')     # lookahead, so a `pr` nested in another's rest is found too
 MERGE_OK = re.compile(r'\s*gh\s+pr\s+merge\s+(?:\d+\s+--merge|--merge\s+\d+)\s*')
 MERGE_WHY = ("PR merge (only Filipe merges; a project's rush-mode coordinator may run `gh pr merge <n> --merge` "
              "from its main checkout while origin's AGENTS.md has a Rush mode line. Text that only mentions "
@@ -166,11 +170,26 @@ RUSH_LINE = re.compile(r'^\s*-\s+\*\*Rush mode\b')
 FENCE = re.compile(r'^\s*(?:```|~~~)')
 
 
+def _pr_subcommand_is_merge(rest):
+    """`rest` follows a `pr` word. Skip its flags (`-R`/`--repo` take a value) and read the subcommand:
+    `merge`, or anything built at run time ($var, $'…', `…`, \\escapes, {brace,expansion}), counts."""
+    toks = rest.split()
+    i = 0
+    while i < len(toks) and toks[i].startswith('-'):
+        i += 2 if toks[i] in ('-R', '--repo') else 1
+    if i >= len(toks):
+        return False
+    tok = toks[i]
+    return bool(re.search(r'[$`\\{]', tok)) or re.sub(r'[^\w-]', '', tok) == 'merge'
+
+
 def merge_mentioned(raw):
-    s = raw.replace('\\\n', '').replace('\\\r\n', '')
+    s = raw.replace('\\\r\n', '').replace('\\\n', '')
     s = re.sub(r'\$\{IFS\}|\$IFS\b', ' ', s)
-    s = re.sub(r'["\'\\]', '', s)
-    return bool(MERGE.search(s))
+    s = re.sub(r'["\']', '', s)                       # gh pr "merge", g""h, $'merge' -> $merge
+    if MERGE_API.search(s.replace('\\', '')):
+        return True
+    return any(_pr_subcommand_is_merge(m.group(1)) for m in PR_REST.finditer(s))
 
 
 def _git_env():
@@ -352,6 +371,27 @@ HIDDEN = [
     ("G=gh; $G pr merge 3", "deny"),
     ("curl -s -X PUT -H 'Authorization: x' https://api.github.com/repos/o/r/pulls/3/merge", "deny"),
     ("gh pr create --body \"then gh pr merge it\"", "deny"),     # text only: put it in --body-file
+    # flags between pr and merge, and subcommands built at run time (code-reviewer, round 2)
+    ("gh pr -R o/r merge 3 --merge", "deny"),
+    ("gh pr --repo o/r merge 3", "deny"),
+    ("gh pr --repo=o/r merge 3", "deny"),
+    ("gh pr $'merge' 3", "deny"),
+    ("gh pr $\"merge\" 3", "deny"),
+    ("gh pr $'\\x6derge' 3", "deny"),
+    ("gh pr {merge,x} 3", "deny"),
+    ("M=merge; gh pr $M 3", "deny"),
+    ("echo 3 | xargs gh pr merge", "deny"),
+    ("bash -c 'gh pr merge 3'", "deny"),
+    ("gh api -X PUT \"repos/o/r/pulls/$N/merge\"", "deny"),
+]
+TESTS += [
+    # words near `pr` that are not a merge: allow
+    ("gh pr create --title \"docs: merge two sections\" --body-file pr.md", "allow"),
+    ("gh pr view 3 --json mergeable,mergeStateStatus,state", "allow"),
+    ("git fetch origin && git merge origin/main && gh pr view 3", "allow"),
+    ("gh pr list --json number --jq '.[] | \"\\(.number)\"'", "allow"),
+    ("gh pr -R o/r view 3", "allow"),
+    ("gh pr checks 3 --watch=false", "allow"),
 ]
 TESTS += HIDDEN
 
