@@ -14,12 +14,14 @@ Filipe's main development flow, in force since 2026-11-24. Every Claude Code ses
 
 | Role | Who | Does |
 | --- | --- | --- |
-| Owner | Filipe | Picks the issue, approves plans, reviews the PR and merges it. GitHub then deletes the merged head branch (see below). Confirms any switch to Fable. |
+| Owner | Filipe | Picks the issue, approves plans, reviews the PR and merges it (in rush mode, the coordinator merges within the project's rules; see "Rush mode" below). GitHub then deletes the merged head branch (see below). Confirms any switch to Fable. |
 | Dev | Claude Opus 5.5 in T3 Code, one thread per issue | Rates and plans the issue, implements on a new branch from an up-to-date `main`, runs the checks and the review gates, commits, pushes the branch and opens the PR. |
 | PO reviewer | `po-reviewer` subagent (Sonnet 5.5) | Checks plans and finished branches against the issue's acceptance criteria, scope and rating. |
 | Code reviewer | `code-reviewer` subagent (Sonnet 5.5) | Checks the finished branch for bugs, security issues and regressions. |
 
-No agent merges, deletes a branch, pushes `main` or deploys. Agents create and update GitHub issues only as the project's framework file describes ("Framework" below; under `epics`: issues, labels, milestones on Filipe's request, sub-issue parents, dependencies and comments; under `phases`: issue creation; under `none`: nothing is required), and never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed: an agent that adds a sub-issue to a closed epic reopens it. There are no PO or Reviewer bots, and no fallback to another provider.
+No agent merges, deletes a branch, pushes `main` or deploys. The one exception is the rush-mode merge below. Agents create and update GitHub issues only as the project's framework file describes ("Framework" below; under `epics`: issues, labels, milestones on Filipe's request, sub-issue parents, dependencies and comments; under `phases`: issue creation; under `none`: nothing is required), and never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed: an agent that adds a sub-issue to a closed epic reopens it. There are no PO or Reviewer bots, and no fallback to another provider.
+
+**Rush mode.** A project whose "Agent workflow" block has a `- **Rush mode …**` line runs one coordinator thread from its main checkout, under the rush-mode file that line names (aconta: `docs/rush-mode.md`). Only that coordinator may merge, only the PRs that file allows, and only with `gh pr merge <n> --merge`, typed alone. The global `bash-policy.py` hook (`claude/hooks/`) enforces it: it allows that command only from a main checkout on `main` whose committed `AGENTS.md` has the line, and denies every other merge, including from a worktree, a subagent, another project, with any other flag, and through `gh api`. Issue threads hand their PR to the coordinator, not to Filipe ("Merge handoff"). Rush mode ends when a merged PR removes the line and the project's main checkout is pulled.
 
 Every project repo must have GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`; the README has the command), so nobody deletes a merged branch by hand. When that branch was the base of another PR, GitHub retargets that PR to the deleted branch's base.
 
@@ -137,6 +139,7 @@ Each project's "Agent workflow" block names the project-management framework tha
 
 - The dev never asks Filipe to merge while a check is red, cancelled, timed out or still running, or while the PR conflicts with `main`. It fixes the check or waits for it. The handoff lists each check with its state.
 - `change-ledger finish` prints a `not ready to merge` line while any of these holds.
+- In rush mode, the handoff goes to the project's coordinator thread instead of Filipe, with the same content; the coordinator merges under the same conditions ("Rush mode" under "Roles").
 - A check that cannot pass for a reason outside the PR (a broken runner, an outage, a timeout caused elsewhere) is not the dev's to wave through. The dev adds a `- blocked:` line under "Questions and decisions" naming the check, the cause and the issue that fixes it (filed as "A bug or issue found during the work" when none exists), and hands back the PR as blocked, not as ready. Whether to merge anyway is Filipe's.
 
 ## CI

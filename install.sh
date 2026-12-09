@@ -46,6 +46,14 @@ for a in "$REPO"/claude/agents/*.md; do
 done
 prune "$CLAUDE_HOME/agents"
 
+# Hooks (settings.json runs ~/.claude/hooks/<name>). A real file already there is skipped:
+# move it aside by hand, then re-run, so a hook is never overwritten here.
+mkdir -p "$CLAUDE_HOME/hooks"
+for h in "$REPO"/claude/hooks/*.py; do
+  link "$h" "$CLAUDE_HOME/hooks/$(basename "$h")"
+done
+prune "$CLAUDE_HOME/hooks"
+
 # Command-line tools
 mkdir -p "$HOME/.local/bin"
 link "$REPO/tools/change-ledger/change_ledger.py" "$HOME/.local/bin/change-ledger"
