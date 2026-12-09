@@ -157,9 +157,13 @@ def env_file_read(cmd):
 # line continuations, quote characters and $IFS. Any `pr` word whose subcommand (after -R/--repo and other
 # flags) is `merge` or built at run time counts; `gh` need not be in command position.
 # Text that only mentions a merge is denied too: put it in a file (`--body-file`, `git commit -F`).
-MERGE_API = re.compile(r'/pulls/[^/\s]+/merge\b|mergePullRequest|enablePullRequestAutoMerge', re.I)
-# each `pr` word and the rest of its segment; the first token after its flags is gh's subcommand
-PR_REST = re.compile(r'\bpr\b(?=([^;&|\n]*))')     # lookahead, so a `pr` nested in another's rest is found too
+MERGE_API = re.compile(r'/pulls/[^/\s]+/merge\b|mergePullRequest|enablePullRequestAutoMerge'
+                       r'|enqueuePullRequest|addPullRequestToMergeQueue', re.I)
+# each `pr` word and the rest of its segment; the first token after its flags is gh's subcommand.
+# Lookahead, so a `pr` nested in another's rest is found too. Not a `pr` that is a variable (`pr=`, `$pr`),
+# a flag (`--pr`) or a path part (`/pr/`, `~/pr`).
+PR_REST = re.compile(r'(?<![-/~.$\w])pr\b(?![=/])(?=([^;&|\n]{0,300}))')
+TOKEN_SEP = re.compile(r'[\s,\[\]()]+')
 MERGE_OK = re.compile(r'\s*gh\s+pr\s+merge\s+(?:\d+\s+--merge|--merge\s+\d+)\s*')
 MERGE_WHY = ("PR merge (only Filipe merges; a project's rush-mode coordinator may run `gh pr merge <n> --merge` "
              "from its main checkout while origin's AGENTS.md has a Rush mode line. Text that only mentions "
@@ -173,7 +177,7 @@ FENCE = re.compile(r'^\s*(?:```|~~~)')
 def _pr_subcommand_is_merge(rest):
     """`rest` follows a `pr` word. Skip its flags (`-R`/`--repo` take a value) and read the subcommand:
     `merge`, or anything built at run time ($var, $'…', `…`, \\escapes, {brace,expansion}), counts."""
-    toks = rest.split()
+    toks = [t for t in TOKEN_SEP.split(rest) if t]
     i = 0
     while i < len(toks) and toks[i].startswith('-'):
         i += 2 if toks[i] in ('-R', '--repo') else 1
@@ -392,7 +396,16 @@ TESTS += [
     ("gh pr list --json number --jq '.[] | \"\\(.number)\"'", "allow"),
     ("gh pr -R o/r view 3", "allow"),
     ("gh pr checks 3 --watch=false", "allow"),
+    # a `pr` variable, flag or path is not gh's pr (code-reviewer, round 3)
+    ("pr=$(gh pr view --json number -q .number); echo \"$pr\"", "allow"),
+    ("change-ledger set --id 12 --pr \"$N\"", "allow"),
+    ("mkdir -p /tmp/pr/$N && cd ~/pr/$N", "allow"),
 ]
+HIDDEN += [
+    ("python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','3'])\"", "deny"),
+    ("gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'", "deny"),
+]
+TESTS += HIDDEN[-2:]
 TESTS += HIDDEN
 
 
