@@ -1176,6 +1176,37 @@ class Flow(FlowBase):
         path.write_bytes(b"not a database")
         self.assertEqual(cl.t3_sessions(), {})
 
+    def test_context_reads_the_latest_main_call_and_compares_it_to_the_threshold(self):
+        sid = "cccccccc-0000-4000-8000-000000000000"
+        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+        os.environ.pop("CHANGE_LEDGER_COMPACT_AT", None)
+        self.addCleanup(os.environ.pop, "CHANGE_LEDGER_COMPACT_AT", None)
+
+        def call(mid, read, write=0, out=0, fresh=0):
+            return {"type": "assistant", "message": {"id": mid, "usage": {
+                "input_tokens": fresh, "cache_read_input_tokens": read,
+                "cache_creation_input_tokens": write, "output_tokens": out}}}
+        self.transcript(sid, [call("m1", 300_000), call("m2", 90_000, 1_000), call("m2", 90_000, 1_000, out=500, fresh=2),
+                              {"type": "user", "message": {"content": "/compact"}}, call("m3", 0)],
+                        subagents=[[call("s1", 900_000)]])
+        self.assertEqual(cl.session_context(sid), 91_502)  # m2 with its largest counts; m3 is synthetic; s1 a subagent
+        out = self.run_cli("context")
+        self.assertIn("context 91.5k, under the 150.0k threshold: do not suggest /compact", out)
+        self.assertIn("over the 50.0k threshold: suggest /compact", self.run_cli("context", "--threshold", "50k"))
+        os.environ["CHANGE_LEDGER_COMPACT_AT"] = "0.05M"
+        self.assertIn("suggest /compact", self.run_cli("context"))
+        self.assertIn("under the 200.0k", self.run_cli("context", "--threshold", "200000"))
+        self.assertIn("context unknown", self.run_cli("context", "--session", "dddddddd-0000-4000-8000-000000000000"))
+        self.assertIn("context unknown", self.run_cli("context", "--session", "../*"))  # not a session id: no glob
+        for bad in ("lots", "0", "-5k"):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli("context", "--threshold", bad)
+        boom = mock.Mock(side_effect=AssertionError("no process or network on the context path"))
+        with mock.patch.object(subprocess, "run", boom), mock.patch.object(subprocess, "Popen", boom), \
+                mock.patch("socket.socket", boom), mock.patch("socket.create_connection", boom):
+            self.assertIn("context 91.5k", self.run_cli("context"))
+        boom.assert_not_called()
+
     def test_wrong_types_in_a_transcript_are_ignored(self):
         path = Path(self.tmp.name) / "odd.jsonl"
         path.write_text("\n".join(json.dumps(e) for e in [

@@ -70,7 +70,7 @@ The roadmap rules depend on the project's framework, which `start` prints ("Fram
 - **`epics`** (`claude/frameworks/epics.md`): the same rules at milestone start and end. The scope and acceptance are in the GitHub issue body, not the roadmap. When the body's Acceptance is `To be written when the issue is planned` (`start` says so), the plan writes the acceptance; on approval, put it in the issue body with `gh issue edit <N> --body-file <file>` in the same command as the first implementation step. `start` prints `Milestone start` or `Milestone end` when this issue is one; at milestone end the plan also covers the release notes and the milestone-close checklist (`change-ledger milestone` prints both). A rating the plan raises also updates the issue's `risk:` or `size:` label.
 - **`none`**: no roadmap rules; the plan and the PR state the rating.
 
-When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. An answer in his own words is restated there as concrete behaviour (a sketch for UI) before it is mapped to an option; stop to confirm only when two readings lead to different behaviour. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
+When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: write the handoff file ("Compaction points" below) and end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. An answer in his own words is restated there as concrete behaviour (a sketch for UI) before it is mapped to an option; stop to confirm only when two readings lead to different behaviour. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
 
 ## 2. Implement
 
@@ -87,7 +87,7 @@ Outside Claude Code, after step 1, run `git worktree add -b <type>/<slug> .claud
 
 Branch from an up-to-date `origin/main`. A thread started with `--worktree origin/main --branch …` is already on its branch; run `git fetch origin && git rebase origin/main` before the first edit, since T3 branched from whatever `origin/main` was then, and re-read the "Agent workflow" block of `AGENTS.md` in the same command. Prefer not to branch from another open PR's branch: if the issue depends on an open PR, wait for it to merge. If stacking cannot be avoided, follow "Stacked PRs" in `workflow.md`: the PR body says "stacked on #N; retarget to `main` once #N merges", never "merge #N first".
 
-Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When you copy a file in, check in the same command that it is not empty (`wc -c`, or `diff` against its source). When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
+Keep calls few and their output small ("Context size" in `workflow.md`). Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When you copy a file in, check in the same command that it is not empty (`wc -c`, or `diff` against its source). When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
 
 A bug or issue found along the way that is not this issue's acceptance: record it as the framework says, then add its `- new issue:` line. Do not fix it in this PR unless the acceptance needs it.
 - `phases`: add its row to the roadmap and create its GitHub issue in the same change: `git commit … && change-ledger issues --create <ID> --yes`.
@@ -100,7 +100,7 @@ A bug or issue found along the way that is not this issue's acceptance: record i
 - A check command or settings step handed to Filipe (in the PR, the docs or `--owner-actions`) runs once first, or is checked through the API (that the account and plan allow it).
 - Exercise each behavior of the issue the way the user would. A behavior that was not exercised is not done; say which one was left out and why.
 - A green internal check is not enough if the user sees another surface. Look at that surface.
-- When the issue changes something a person sees or does in a browser, follow the `browser-proof` skill and put its statement table in the PR.
+- When the issue changes something a person sees or does in a browser, follow the `browser-proof` skill and put its statement table in the PR. Its browser work runs in a subagent that returns text and file paths; do not `Read` the screenshots ("Who runs what" in `browser-proof`).
 
 ## 4. Review (profile `reviewed`)
 
@@ -137,3 +137,16 @@ Open the PR and finish the ledger in one command: `gh pr create --title "<title>
 - When `finish` warns about a line it cannot read, or a missing plan line, fix the PR text. Then run `gh pr edit --body-file <PR text file> && change-ledger finish` in one command.
 
 Stop there. Do not merge, do not delete the branch (GitHub deletes it on merge), do not run CD. Fixes requested in review go in as new commits on the same branch. Run every check again, and in a `reviewed` project a `code-reviewer` round with the feedback as its goal (unless the commit is docs or text only, or the project's "Skip review" line covers it); its BLOCK counts toward the 3-round trigger in step 4. Add `- feedback: <what Filipe asked>` and the reviewer's line to the PR text, plus a lesson line when the round could have been avoided. Then check the PR is still open, push, update the PR and finish in one command: `gh pr view <N> --json state -q .state | grep -qx OPEN && git push && gh pr edit --body-file <PR text file> && change-ledger finish`.
+
+## Compaction points
+
+Every model call re-reads the whole conversation, so a long thread pays for its early phases on every later call. Two points hold all of an issue's state on disk; only there may the thread be compacted. The model cannot run `/compact`; Filipe types it, and only when the thread is large.
+
+1. **When the plan stops** (step 1), before ending the turn, and **when the PR opens** (step 5), in the hand-off turn: write `change-ledger-<N>-handoff.md` next to the PR text file (the same `<N>`; the `change-ledger-*.md` pattern keeps it out of git). It holds what the next phase needs and the conversation would otherwise carry:
+   - at the plan stop: the plan as presented, the questions put to Filipe, the branch and checkout path, the PR text file path;
+   - at the PR: the PR number and URL, the branch and checkout path, the PR text file path, each check with its state, the open review findings and what is still owed (owner actions, a `finish` re-run).
+2. Run `change-ledger context` in the same command that writes the file. It prints the thread's context size and whether it is over the threshold (150k by default; `$CHANGE_LEDGER_COMPACT_AT` overrides it).
+3. Only when it says `suggest /compact`, end the message with this line for Filipe to send before his reply: `/compact Keep only: the path of change-ledger-<N>-handoff.md and that the next step reads it.` Otherwise say nothing about compaction.
+4. A turn that starts after a compaction first reads the handoff file and the PR text file, then re-runs the checkout check from step 2 before any other step.
+
+Never suggest a compaction anywhere else: not during implementation, not between review rounds.

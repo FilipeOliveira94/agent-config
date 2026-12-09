@@ -77,7 +77,7 @@ Paste the output into the app's skill, or ask Claude in the app to propose the u
 
 ## Change ledger
 
-`change-ledger` keeps one row per change, per project, in a local SQLite database. It shows which PRs merge without rework, and why work stops for Filipe. Agents write twice per issue: `start` when the work begins and `finish` when the PR opens. In between, they list each question, plan answer, review round and feedback round under "Questions and decisions" in the PR text, which `finish` reads. `change-ledger sync` reads everything else from GitHub and from each project's roadmap and `AGENTS.md` on the default branch. The rules for agents are the "Change ledger" section of `claude/workflow.md`.
+`change-ledger` keeps one row per change, per project, in a local SQLite database. It shows which PRs merge without rework, and why work stops for Filipe. Agents write twice per issue: `start` when the work begins and `finish` when the PR opens. In between, they list each question, plan answer, review round and feedback round under "Questions and decisions" in the PR text, which `finish` reads. `change-ledger sync` reads everything else from GitHub and from each project's roadmap and `AGENTS.md` on the default branch. `change-ledger context` prints the running thread's context size from its local transcript, so `issue-cycle` suggests `/compact` only above a threshold (150k by default). The rules for agents are the "Change ledger" section of `claude/workflow.md`.
 
 | Command | What it does |
 | --- | --- |
@@ -136,7 +136,7 @@ The data lives in `~/.local/share/change-ledger/ledger.db` (set `CHANGE_LEDGER_D
 
 ## Code index and context tools
 
-Neither tool below is installed. Agents search code with Grep, Read and the Explore subagent ("Code search" in `claude/workflow.md`).
+Neither tool below is installed. Agents search code with Grep, Read and the Explore subagent ("Context size" in `claude/workflow.md`).
 
 - **CodeGraph** (@colbymchenry/codegraph, a symbol and call graph served over MCP) was installed on 2026-11-25 and removed on 2026-12-08. Issue threads run in worktrees, which had no index, and the rules sent them to Grep there. Reviewers never ran its CLI. From 2026-11-25 to 2026-12-08, 23 of about 580 sessions in the indexed repos called it. The repos are small (100 to 260 indexed files) and much of open-data-platform is SQL and YAML, which it does not index, so Grep and Read cost little more. Its `alwaysLoad` MCP server put its instructions into every session's context.
 - **Context Mode** (mksglu/context-mode) was evaluated and not installed on 2026-11-25: it needs Node 24.15, its hooks shorten output inside reviewer subagents with no setting to turn that off, and its sandbox runs commands outside `bash-policy.py`.

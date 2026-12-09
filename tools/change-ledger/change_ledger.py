@@ -3336,6 +3336,48 @@ def record_session(con, cid: int) -> None:
         update_change(con, cid, sessions=json.dumps([*sessions, sid]))
 
 
+COMPACT_AT = 150_000  # issue-cycle's compaction points suggest /compact only above this context size
+
+
+def parse_tokens(text: str) -> int | None:
+    """'150k', '1.5M' or '150000' -> tokens; None when it is not a positive count."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kKmM]?)\s*", text or "")
+    if not m:
+        return None
+    n = int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2).lower()])
+    return n if n > 0 else None
+
+
+def session_context(sid: str) -> int | None:
+    """The main thread's context size at its latest model call: what that call read (fresh, cached and
+    newly cached input) plus what it wrote. Read from the session's own transcript; None when it is missing."""
+    if not UUID_RE.fullmatch(sid or ""):
+        return None
+    files = sorted(transcripts_root().glob(f"*/{sid}.jsonl"), key=lambda p: p.stat().st_mtime)
+    if not files:
+        return None
+    calls: dict = {}
+    read_transcript(files[-1], calls, subagent=False)
+    sizes = [sum(c[col] for col in TOKEN_COLUMNS) for c in calls.values()]
+    sizes = [n for n in sizes if n]  # a synthetic entry (an API error) has no usage
+    return sizes[-1] if sizes else None
+
+
+def cmd_context(args) -> None:
+    raw = args.threshold or os.environ.get("CHANGE_LEDGER_COMPACT_AT") or ""
+    threshold = parse_tokens(raw) if raw else COMPACT_AT
+    if threshold is None:
+        die(f"--threshold: not a token count: {raw!r} (use e.g. 150k)")
+    sid = (args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    size = session_context(sid)
+    if size is None:
+        print(f"context unknown (no transcript for session {sid or '-'}): do not suggest /compact")
+    elif size > threshold:
+        print(f"context {fmt_tokens(size)}, over the {fmt_tokens(threshold)} threshold: suggest /compact")
+    else:
+        print(f"context {fmt_tokens(size)}, under the {fmt_tokens(threshold)} threshold: do not suggest /compact")
+
+
 def fmt_tokens(n: int | None) -> str:
     if n is None:
         return "–"
@@ -4583,7 +4625,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--new", action="store_true", help="start a second change even if one is open for this work")
     p.add_argument("--no-sync", action="store_true", help="do not refresh this project's PRs first")
 
-    p = add("finish", cmd_finish, "when the PR opens (and after each feedback round): record the PR text's "
+    p = add("context", cmd_context, "the running session's context size from its transcript, and whether "
+            "issue-cycle's compaction point should suggest /compact (above the threshold)")
+    p.add_argument("--threshold", help=f"token count, e.g. 150k (default: $CHANGE_LEDGER_COMPACT_AT or {COMPACT_AT // 1000}k)")
+    p.add_argument("--session", help="Claude Code session id (default: $CLAUDE_CODE_SESSION_ID)")
+
+    p = add("finish", cmd_finish,"when the PR opens (and after each feedback round): record the PR text's "
             "questions, plan answers, reviews and feedback, the summary and the seen rating; show CI and conflicts")
     p.add_argument("--body", help="the PR text file (default: the one `start` created for this change)")
     p.add_argument("--summary", help="one or two sentences (default: the first paragraph of the PR text's Summary)")
