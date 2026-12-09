@@ -1198,9 +1198,15 @@ class Flow(FlowBase):
         self.assertIn("under the 200.0k", self.run_cli("context", "--threshold", "200000"))
         self.assertIn("context unknown", self.run_cli("context", "--session", "dddddddd-0000-4000-8000-000000000000"))
         self.assertIn("context unknown", self.run_cli("context", "--session", "../*"))  # not a session id: no glob
-        for bad in ("lots", "0", "-5k"):
+        for bad in ("lots", "0", "-5k", "9" * 400):
             with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
                 self.run_cli("context", "--threshold", bad)
+        os.environ["CHANGE_LEDGER_COMPACT_AT"] = "lots"
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr", err):
+            self.run_cli("context")
+        self.assertIn("$CHANGE_LEDGER_COMPACT_AT: not a token count", err.getvalue())
+        os.environ["CHANGE_LEDGER_COMPACT_AT"] = "0.05M"
         boom = mock.Mock(side_effect=AssertionError("no process or network on the context path"))
         with mock.patch.object(subprocess, "run", boom), mock.patch.object(subprocess, "Popen", boom), \
                 mock.patch("socket.socket", boom), mock.patch("socket.create_connection", boom):

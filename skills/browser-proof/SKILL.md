@@ -36,7 +36,7 @@ For a bug fix, reproduce the failure on the code before your change (the base br
 
 Parallel threads and worktrees share this machine, so the server on a port may be serving another branch.
 
-- Start the project's own dev or preview command from this checkout.
+- The dev starts the project's own dev or preview command from this checkout (step 0); the subagent only checks it.
 - Confirm the listener: `ss -ltnp "sport = :<port>"`, then `ps -p <pid> -o args=` shows this checkout's path.
 - Record `git rev-parse --short HEAD`, the branch and the URL.
 
@@ -50,7 +50,7 @@ Use the first one available:
 
 Never add Playwright or another browser dependency to a project for this. Look at the screen before marking a statement: `passed` means you saw it.
 
-Keep each capture small: a screenshot of the element or the viewport that shows the state, not the full page. A statement that only needs a value (a text, a count, an attribute, a computed style) is checked with `preview_evaluate` or a text snapshot, with no image at all.
+Keep each capture small: a screenshot of the element or the viewport that shows the state, not the full page. A statement that only needs a value (a text, a count, an attribute, a computed style) is checked with `preview_evaluate` or a text snapshot, with no image at all; reading the value from the live page counts as seeing it.
 
 ## 4. Checks the statements usually miss
 

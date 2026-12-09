@@ -3341,7 +3341,7 @@ COMPACT_AT = 150_000  # issue-cycle's compaction points suggest /compact only ab
 
 def parse_tokens(text: str) -> int | None:
     """'150k', '1.5M' or '150000' -> tokens; None when it is not a positive count."""
-    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kKmM]?)\s*", text or "")
+    m = re.fullmatch(r"\s*(\d{1,9}(?:\.\d{1,6})?)\s*([kKmM]?)\s*", text or "")
     if not m:
         return None
     n = int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2).lower()])
@@ -3364,10 +3364,11 @@ def session_context(sid: str) -> int | None:
 
 
 def cmd_context(args) -> None:
-    raw = args.threshold or os.environ.get("CHANGE_LEDGER_COMPACT_AT") or ""
+    source, raw = (("--threshold", args.threshold) if args.threshold else
+                   ("$CHANGE_LEDGER_COMPACT_AT", os.environ.get("CHANGE_LEDGER_COMPACT_AT") or ""))
     threshold = parse_tokens(raw) if raw else COMPACT_AT
     if threshold is None:
-        die(f"--threshold: not a token count: {raw!r} (use e.g. 150k)")
+        die(f"{source}: not a token count: {raw!r} (use e.g. 150k)")
     sid = (args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
     size = session_context(sid)
     if size is None:
@@ -4630,7 +4631,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--threshold", help=f"token count, e.g. 150k (default: $CHANGE_LEDGER_COMPACT_AT or {COMPACT_AT // 1000}k)")
     p.add_argument("--session", help="Claude Code session id (default: $CLAUDE_CODE_SESSION_ID)")
 
-    p = add("finish", cmd_finish,"when the PR opens (and after each feedback round): record the PR text's "
+    p = add("finish", cmd_finish, "when the PR opens (and after each feedback round): record the PR text's "
             "questions, plan answers, reviews and feedback, the summary and the seen rating; show CI and conflicts")
     p.add_argument("--body", help="the PR text file (default: the one `start` created for this change)")
     p.add_argument("--summary", help="one or two sentences (default: the first paragraph of the PR text's Summary)")

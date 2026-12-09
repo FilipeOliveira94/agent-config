@@ -142,11 +142,11 @@ Stop there. Do not merge, do not delete the branch (GitHub deletes it on merge),
 
 Every model call re-reads the whole conversation, so a long thread pays for its early phases on every later call. Two points hold all of an issue's state on disk; only there may the thread be compacted. The model cannot run `/compact`; Filipe types it, and only when the thread is large.
 
-1. **When the plan stops** (step 1), before ending the turn, and **when the PR opens** (step 5), in the hand-off turn: write `change-ledger-<N>-handoff.md` next to the PR text file (the same `<N>`; the `change-ledger-*.md` pattern keeps it out of git). It holds what the next phase needs and the conversation would otherwise carry:
+1. **When the plan stops** (step 1), before ending the turn, and **when the PR opens** (step 5), in the turn that hands the PR back, once the PR exists and its checks have a state (the same command as the final `change-ledger finish`): write `change-ledger-<N>-handoff.md` next to the PR text file (the same `<N>`; the `change-ledger-*.md` pattern keeps it out of git). It starts with "Load the `issue-cycle` skill, then continue <issue ID> (rating <Risk>/<Size>) from this file", and holds what the next phase needs and the conversation would otherwise carry:
    - at the plan stop: the plan as presented, the questions put to Filipe, the branch and checkout path, the PR text file path;
    - at the PR: the PR number and URL, the branch and checkout path, the PR text file path, each check with its state, the open review findings and what is still owed (owner actions, a `finish` re-run).
-2. Run `change-ledger context` in the same command that writes the file. It prints the thread's context size and whether it is over the threshold (150k by default; `$CHANGE_LEDGER_COMPACT_AT` overrides it).
-3. Only when it says `suggest /compact`, end the message with this line for Filipe to send before his reply: `/compact Keep only: the path of change-ledger-<N>-handoff.md and that the next step reads it.` Otherwise say nothing about compaction.
-4. A turn that starts after a compaction first reads the handoff file and the PR text file, then re-runs the checkout check from step 2 before any other step.
+2. Run `change-ledger context` in the same command that writes the file, never in a command of its own. It prints the thread's context size and whether it is over the threshold (150k by default; `$CHANGE_LEDGER_COMPACT_AT` overrides it).
+3. Only when it says `suggest /compact`, end the message with this line for Filipe to send before his reply: `/compact Keep only: <issue ID>, the path of change-ledger-<N>-handoff.md, and that the next turn loads the issue-cycle skill and reads that file first.` Otherwise say nothing about compaction.
+4. A turn that starts after a compaction first loads the `issue-cycle` skill, reads the handoff file and the PR text file, then re-runs the checkout check from step 2 before any other step.
 
 Never suggest a compaction anywhere else: not during implementation, not between review rounds.
