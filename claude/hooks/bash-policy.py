@@ -5,13 +5,11 @@ Deny: rm on / or ~, PR merge, repo deletion, sending local data out to the netwo
 Ask: truly destructive/irreversible commands, force push, push to main/master, secrets.
 Fail-open to the normal Claude Code flow on any internal error, except for PR merges.
 
-2026-12-09: PR merges moved here from the settings.json deny. A project's rush-mode coordinator may run
-`gh pr merge <n> --merge`, alone, from the project's main checkout on main/master, when AGENTS.md on
-origin/<branch> has a `- **Rush mode` line in its "Agent workflow" section ("Roles" in ~/.agents/claude/workflow.md).
-Every other merge (subagents, worktrees, other flags, gh api merges, merges hidden in quotes or heredocs) is
-denied, and this rule fails closed. Not covered: gh aliases, scripts or make targets that merge, a
-`gh api graphql -F query=@file`, a command built entirely from variables or encoded strings, a hand-moved
-origin ref, and an agent that clones a rush-mode repo to merge from the clone.
+2026-12-10: rush mode removed; no agent merges, ever. Every PR merge is denied, the plain
+`gh pr merge <n> --merge` included, along with gh api merges, merge-queue and merges hidden in quotes or
+heredocs, and this rule fails closed. The settings.json deny `Bash(gh pr merge*)` is back alongside it.
+Not covered: gh aliases, scripts or make targets that merge, a `gh api graphql -F query=@file`, and a
+command built entirely from variables or encoded strings.
 
 2026-12-07: cut false positives found in T3 approval data (previous version: .bak-20261207):
 - .env files ask only when a command reads, prints or copies them; loading one into a process
@@ -151,8 +149,8 @@ def env_file_read(cmd):
     return False
 
 
-# PR merges. Deny unless rush_merge() allows it; this rule fails closed (2026-12-09).
-# With the settings.json deny gone this is the only guard, so detection is deliberately wide: it reads the raw
+# PR merges. Always denied; this rule fails closed (2026-12-10: no agent merges, ever).
+# The settings.json deny `Bash(gh pr merge*)` sees only the plain form, so detection here is deliberately wide: it reads the raw
 # command (heredocs and quoted text included, since `$(…)`, backticks and `| bash` run them), after undoing
 # line continuations, quote characters and $IFS. Any `pr` word whose subcommand (after -R/--repo and other
 # flags) is `merge` or built at run time counts; `gh` need not be in command position.
@@ -160,14 +158,8 @@ def env_file_read(cmd):
 MERGE_API = re.compile(r'/pulls/[^/\s]+/merge\b|mergePullRequest|enablePullRequestAutoMerge', re.I)
 # each `pr` word and the rest of its segment; the first token after its flags is gh's subcommand
 PR_REST = re.compile(r'\bpr\b(?=([^;&|\n]*))')     # lookahead, so a `pr` nested in another's rest is found too
-MERGE_OK = re.compile(r'\s*gh\s+pr\s+merge\s+(?:\d+\s+--merge|--merge\s+\d+)\s*')
-MERGE_WHY = ("PR merge (only Filipe merges; a project's rush-mode coordinator may run `gh pr merge <n> --merge` "
-             "from its main checkout while origin's AGENTS.md has a Rush mode line. Text that only mentions "
-             "a merge counts too: pass it in a file)")
-AGENT_WORKFLOW = re.compile(r'^(#{1,6})\s+Agent workflow\b')
-HEADING = re.compile(r'^(#{1,6})\s')
-RUSH_LINE = re.compile(r'^\s*-\s+\*\*Rush mode\b')
-FENCE = re.compile(r'^\s*(?:```|~~~)')
+MERGE_WHY = ("PR merge (only Filipe merges; no agent merges. Text that only mentions a merge counts too: "
+             "pass it in a file)")
 
 
 def _pr_subcommand_is_merge(rest):
@@ -192,83 +184,14 @@ def merge_mentioned(raw):
     return any(_pr_subcommand_is_merge(m.group(1)) for m in PR_REST.finditer(s))
 
 
-def _git_env():
-    import os
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-
-def _git_out(cwd, *args):
-    import subprocess
-    r = subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd, capture_output=True, text=True,
-                       timeout=2, env=_git_env())
-    if r.returncode != 0:
-        raise RuntimeError(f"git {args[0]} failed")
-    return r.stdout
-
-
-def rush_mode_line(agents_md):
-    """True when the "Agent workflow" section (any heading level) has a `- **Rush mode` line.
-    HTML comments and fenced code blocks do not count."""
-    level = None
-    fenced = False
-    for line in re.sub(r'<!--.*?-->', '', agents_md, flags=re.S).splitlines():
-        if FENCE.match(line):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        h = HEADING.match(line)
-        if level is None:
-            m = AGENT_WORKFLOW.match(line)
-            if m:
-                level = len(m.group(1))
-        elif h and len(h.group(1)) <= level:
-            return False
-        elif RUSH_LINE.match(line):
-            return True
-    return False
-
-
-def rush_merge(raw_cmd, ctx):
-    """(allowed, why). Only `gh pr merge <n> --merge`, typed alone by the main session (not a subagent),
-    from a project's main checkout on main/master whose AGENTS.md on origin's branch has a Rush mode line.
-    The line is read from origin/<branch>, so a local, unpushed commit cannot turn rush mode on.
-    Any error denies."""
-    import os
-    try:
-        if not isinstance(ctx, dict):
-            return False, "no hook context"
-        if ctx.get("agent_id") or ctx.get("agent_type"):
-            return False, "a subagent never merges"
-        if not MERGE_OK.fullmatch(raw_cmd):
-            return False, "only the plain command `gh pr merge <n> --merge`, alone, is allowed in rush mode"
-        cwd = ctx.get("cwd")
-        if not isinstance(cwd, str) or not os.path.isdir(cwd):
-            return False, "no working directory"
-        dirs = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split()
-        if len(dirs) != 2 or dirs[0] != dirs[1]:
-            return False, "not a main checkout (a worktree never merges)"
-        branch = _git_out(cwd, "symbolic-ref", "--short", "HEAD").strip()
-        if branch not in ("main", "master"):
-            return False, "the main checkout is not on main"
-        if not rush_mode_line(_git_out(cwd, "show", f"refs/remotes/origin/{branch}:AGENTS.md")):
-            return False, f"AGENTS.md on origin/{branch} has no Rush mode line in Agent workflow"
-        return True, "rush-mode coordinator merge"
-    except Exception as err:
-        return False, f"merge check failed ({type(err).__name__})"
-
-
-def decide(cmd, ctx=None):
+def decide(cmd):
     raw = cmd
+    if merge_mentioned(raw):
+        return "deny", f"Blocked by policy: {MERGE_WHY}"
+
     cmd = strip_heredocs(cmd)
     if re.match(r'\s*(?:\S*/)?(?:gh\s+(?:pr|issue|release)\s+(?:create|edit|comment|review)|git\s+(?:commit|tag))\b', cmd):
         cmd = re.sub(r'"(?:\\.|[^"\\])*"|\'[^\']*\'', "''", cmd)
-
-    if merge_mentioned(raw):
-        ok, why = rush_merge(raw, ctx)
-        if not ok:
-            return "deny", f"Blocked by policy: {MERGE_WHY}: {why}"
-        return "allow", f"Policy: {why}"
 
     for rx, why in DENY:
         if rx.search(cmd):
@@ -344,8 +267,19 @@ TESTS = [
 
 
 TESTS += [
-    # merges with no rush-mode context: always deny
+    # every merge is denied, the plain `--merge` form included (2026-12-10: rush mode removed)
     ("gh pr merge 3 --merge", "deny"),
+    ("gh pr merge --merge 12", "deny"),
+    ("gh pr merge 12 --merge --admin", "deny"),
+    ("gh pr merge 12 --merge --auto", "deny"),
+    ("gh pr merge 12 --merge --delete-branch", "deny"),
+    ("gh pr merge 12 --squash", "deny"),
+    ("gh pr merge 12 --rebase", "deny"),
+    ("gh pr merge 12 --merge -R o/r", "deny"),
+    ("gh pr merge https://github.com/o/r/pull/12 --merge", "deny"),
+    ("cd /home/u/proj && gh pr merge 12 --merge", "deny"),
+    ("gh pr merge 12 --merge; echo done", "deny"),
+    ("gh pr merge 12 --merge\ngh pr merge 13 --merge", "deny"),
     ("GH_REPO=o/r gh pr merge 3 --merge", "deny"),
     ("gh -R o/r pr merge 3", "deny"),
     ("gh api -X PUT repos/o/r/pulls/3/merge", "deny"),
@@ -396,112 +330,14 @@ TESTS += [
 TESTS += HIDDEN
 
 
-def _git(cwd, *args):
-    import subprocess
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-                    "-c", "init.defaultBranch=main", *args], cwd=cwd, check=True, capture_output=True, env=_git_env())
-
-
-def _repo(root, name, agents, branch="main", uncommitted=None, unpushed=None):
-    """A main checkout whose AGENTS.md is pushed to a local bare origin; optionally a later local edit
-    left uncommitted, or committed and not pushed."""
-    import os
-    path = os.path.join(root, name)
-    os.makedirs(path)
-    _git(path, "init", "-q", "-b", branch)
-    with open(os.path.join(path, "AGENTS.md"), "w") as f:
-        f.write(agents)
-    _git(path, "add", "AGENTS.md")
-    _git(path, "commit", "-q", "-m", "init")
-    _git(root, "clone", "-q", "--bare", path, path + ".git")
-    _git(path, "remote", "add", "origin", path + ".git")
-    _git(path, "fetch", "-q", "origin")
-    for text, commit in ((uncommitted, False), (unpushed, True)):
-        if text is not None:
-            with open(os.path.join(path, "AGENTS.md"), "w") as f:
-                f.write(text)
-            if commit:
-                _git(path, "commit", "-q", "-am", "local")
-    return path
-
-
-RUSH = "- **Rush mode (Filipe, test):** the coordinator merges.\n"
-ACONTA_LIKE = ("# P\n\n## 4. Required workflow\n\nSteps.\n\n### Agent workflow\n\n- **Profile:** reviewed\n" + RUSH +
-               "\n## 5. Hard rules\n\n- none\n")
-NO_LINE = "# P\n\n## 4. Required workflow\n\n### Agent workflow\n\n- **Profile:** reviewed\n\n## 5. Hard rules\n"
-OUTSIDE = "# P\n\n### Agent workflow\n\n- **Profile:** reviewed\n\n## 5. Hard rules\n\n" + RUSH
-H2 = "# P\n\n## Agent workflow\n\n- **Profile:** reviewed\n" + RUSH + "\n## Other\n"
-FENCED = "# P\n\n## Template\n\n```markdown\n## Agent workflow\n\n" + RUSH + "```\n"
-COMMENTED = "# P\n\n## Agent workflow\n\n- **Profile:** reviewed\n<!--\n" + RUSH + "-->\n"
-
-
-def rush_tests():
-    """Merge rule against throwaway repos: (command, hook input, want)."""
-    import os, tempfile
-    bad = n = 0
-    with tempfile.TemporaryDirectory() as root:
-        main = _repo(root, "proj", ACONTA_LIKE)
-        wt = os.path.join(root, "proj-wt")
-        _git(main, "worktree", "add", "-q", "-b", "feat/x", wt)
-        other = _repo(root, "other", NO_LINE)
-        unc = _repo(root, "unc", NO_LINE, uncommitted=ACONTA_LIKE)
-        unpushed = _repo(root, "unpushed", NO_LINE, unpushed=ACONTA_LIKE)
-        fenced = _repo(root, "fenced", FENCED)
-        commented = _repo(root, "commented", COMMENTED)
-        outside = _repo(root, "outside", OUTSIDE)
-        h2 = _repo(root, "h2", H2)
-        dev = _repo(root, "dev", ACONTA_LIKE, branch="dev")
-        plain = os.path.join(root, "plain")
-        os.makedirs(plain)
-        ok = "gh pr merge 12 --merge"
-        cases = [
-            (ok, {"cwd": main}, "allow"),
-            ("gh pr merge --merge 12", {"cwd": main}, "allow"),
-            (ok, {"cwd": h2}, "allow"),
-            (ok, {"cwd": wt}, "deny"),                        # an issue thread's worktree
-            (ok, {"cwd": other}, "deny"),                     # another project, no Rush mode line
-            (ok, {"cwd": unc}, "deny"),                       # line only in the working tree
-            (ok, {"cwd": unpushed}, "deny"),                  # line in a local commit not on origin
-            (ok, {"cwd": fenced}, "deny"),                    # line inside a code fence
-            (ok, {"cwd": commented}, "deny"),                 # line inside an HTML comment
-            (ok, {"cwd": outside}, "deny"),                   # line outside "Agent workflow"
-            (ok, {"cwd": dev}, "deny"),                       # main checkout not on main
-            (ok, {"cwd": main, "agent_id": "a1", "agent_type": "general-purpose"}, "deny"),
-            (ok, {"cwd": plain}, "deny"),
-            (ok, {"cwd": os.path.join(root, "missing")}, "deny"),
-            (ok, {}, "deny"),
-            (ok, None, "deny"),
-            ("gh pr merge 12 --merge --admin", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --merge --auto", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --merge --delete-branch", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --squash", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --rebase", {"cwd": main}, "deny"),
-            ("gh pr merge 12", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --merge -R o/r", {"cwd": main}, "deny"),
-            ("gh pr merge https://github.com/o/r/pull/12 --merge", {"cwd": main}, "deny"),
-            (f"cd {main} && gh pr merge 12 --merge", {"cwd": wt}, "deny"),
-            ("GH_REPO=o/r gh pr merge 12 --merge", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --merge; echo done", {"cwd": main}, "deny"),
-            ("gh pr merge 12 --merge\ngh pr merge 13 --merge", {"cwd": main}, "deny"),
-            ("gh api -X PUT repos/o/r/pulls/12/merge", {"cwd": main}, "deny"),
-        ]
-        # every hidden or reshaped merge is denied, even from the rush-mode checkout
-        cases += [(cmd, {"cwd": main}, "deny") for cmd, _ in HIDDEN]
-        for cmd, ctx, want in cases:
-            n += 1
-            got, why = decide(cmd, ctx)
-            if got != want:
-                bad += 1
-                print(f"FAIL want {want} got {got} ({why}): {cmd!r} ctx={ctx}")
-        # the hook entry point: malformed input that names a merge is denied, not passed through
-        for raw, want in [('{"tool_name": "Bash", "tool_input": {"command": "gh pr merge 3 --merge"', "deny"),
-                          ('{"tool_name": "Read", "tool_input": {}}', None)]:
-            n += 1
-            got = handle(raw)
-            if (got and got[0]) != want:
-                bad += 1
-                print(f"FAIL want {want} got {got}: handle({raw!r})")
-    return n, bad
+# the hook entry point: (raw hook input, want). A full input with a main checkout's cwd still denies;
+# malformed input that names a merge is denied, not passed through; other tools pass through.
+HANDLE_TESTS = [
+    ('{"tool_name": "Bash", "cwd": "/home/u/proj", "tool_input": {"command": "gh pr merge 12 --merge"}}', "deny"),
+    ('{"tool_name": "Bash", "tool_input": {"command": "gh pr merge 3 --merge"', "deny"),
+    ('{"tool_name": "Bash", "tool_input": {"command": "gh pr view 3"}}', "allow"),
+    ('{"tool_name": "Read", "tool_input": {}}', None),
+]
 
 
 def self_test():
@@ -511,8 +347,12 @@ def self_test():
         if got != want:
             bad += 1
             print(f"FAIL want {want} got {got} ({why}): {cmd!r}")
-    n, rbad = rush_tests()
-    total, bad = len(TESTS) + n, bad + rbad
+    for raw, want in HANDLE_TESTS:
+        got = handle(raw)
+        if (got and got[0]) != want:
+            bad += 1
+            print(f"FAIL want {want} got {got}: handle({raw!r})")
+    total = len(TESTS) + len(HANDLE_TESTS)
     print(f"{total - bad}/{total} passed")
     return bad
 
@@ -532,7 +372,7 @@ def handle(raw):
         if data.get("tool_name") != "Bash":
             return None
         cmd = (data.get("tool_input") or {}).get("command", "")
-        return decide(cmd, data)
+        return decide(cmd)
     except Exception:
         # Fail open, as before, except for merges: those fail closed.
         if merge_mentioned(raw if isinstance(raw, str) else ""):
