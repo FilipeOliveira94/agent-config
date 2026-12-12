@@ -14,14 +14,14 @@ Filipe's main development flow, in force since 2026-11-24. Every Claude Code ses
 
 | Role | Who | Does |
 | --- | --- | --- |
-| Owner | Filipe | Picks the issue, approves plans, reviews the PR and merges it. GitHub then deletes the merged head branch (see below). Confirms any switch to Fable. |
+| Owner | Filipe | Picks the issue, approves plans, reviews the PR and merges it (in batch mode, the coordinator approves Lo and Med plans and merges green Lo and Med PRs; see "Batch mode" below). GitHub then deletes the merged head branch (see below). Confirms any switch to Fable. |
 | Dev | Claude Opus 5.5 in T3 Code, one thread per issue | Rates and plans the issue, implements on a new branch from an up-to-date `main`, runs the checks and the review gates, commits, pushes the branch and opens the PR. |
 | PO reviewer | `po-reviewer` subagent (Sonnet 5.5) | Checks plans and finished branches against the issue's acceptance criteria, scope and rating. |
 | Code reviewer | `code-reviewer` subagent (Sonnet 5.5) | Checks the finished branch for bugs, security issues and regressions. |
 
-No agent merges, deletes a branch, pushes `main` or deploys. Agents create and update GitHub issues only as the project's framework file describes ("Framework" below; under `epics`: issues, labels, milestones on Filipe's request, sub-issue parents, dependencies and comments; under `phases`: issue creation; under `none`: nothing is required), and never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed: an agent that adds a sub-issue to a closed epic reopens it. There are no PO or Reviewer bots, and no fallback to another provider.
+No agent merges, deletes a branch, pushes `main` or deploys. The one exception is the batch-mode coordinator's merge ("Batch mode" below). Agents create and update GitHub issues only as the project's framework file describes ("Framework" below; under `epics`: issues, labels, milestones on Filipe's request, sub-issue parents, dependencies and comments; under `phases`: issue creation; under `none`: nothing is required), and never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed: an agent that adds a sub-issue to a closed epic reopens it. There are no PO or Reviewer bots, and no fallback to another provider.
 
-The global `bash-policy.py` hook (`claude/hooks/`) denies every PR merge, including through `gh api`, and also a command that only mentions a PR merge in its text; pass such text in a file (`--body-file`, `git commit -F`).
+The global `bash-policy.py` hook (`claude/hooks/`) denies every PR merge except the batch-mode coordinator's plain `gh pr merge <n> --merge`, including merges through `gh api`, and also a command that only mentions a PR merge in its text; pass such text in a file (`--body-file`, `git commit -F`).
 
 Every project repo must have GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`; the README has the command), so nobody deletes a merged branch by hand. When that branch was the base of another PR, GitHub retargets that PR to the deleted branch's base.
 
@@ -62,6 +62,7 @@ Every issue carries two ratings. Size is how much work it is; Risk is how costly
 - A project whose plans stop on fewer ratings says so in a `**Plan stops:**` line of its "Agent workflow" block, naming each rating with its axis ("Hi risk or Lg size"); text after the first ";" and anything after "not", "except" or "unless" is commentary. `po-reviewer` on the plan runs only when the plan stops; an issue that skips the stop keeps every other gate in its row, including `po-reviewer` on the finished branch. `change-ledger finish` reads that line to decide whether a "plan approved" line is due. Without the line, the Plan column above holds.
 - The thread effort is set when the thread starts (Model policy). `change-ledger start` prints the dev's model and effort in a `Dev:` line and warns when a Hi or Lg change runs below high; on that warning the dev says so at the top of the plan. Without the warning, the dev never asks Filipe to confirm its effort.
 - Approval arrives in the same thread, sometimes with adjustments. Apply them before implementing.
+- In batch mode, the coordinator approves Lo and Med plans, and the review gates are the ones in "Batch mode" below.
 
 ## Profiles
 
@@ -100,6 +101,7 @@ Each project's "Agent workflow" block names the project-management framework tha
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
 - Show `po-reviewer`'s verdict with the plan. Put each reviewer's final verdict in the PR description.
 - Reviewers always run on Sonnet 5.5. Never override their model with the Agent tool's `model` parameter.
+- Batch mode has fewer review rounds ("Batch mode" below).
 
 ## Model policy
 
@@ -116,12 +118,12 @@ Each project's "Agent workflow" block names the project-management framework tha
 - On Filipe's yes, switch the thread to Fable 5.2 at high effort and end the turn; the next turn runs on Fable. In a T3 thread, load `mcp__t3-code__t3_thread_configure` with ToolSearch and call it with no `threadId` and `modelSelection: {instanceId: "claudeAgent", model: "claude-fable-5-2", options: [{id: "effort", value: "high"}]}`. Outside T3, ask Filipe to run `/model`.
 - When a thread on Fable presents a plan, ask with it: implement on Fable, or switch to Opus 5.5 for the implementation? Filipe decides when he approves the plan. On "Opus", switch the thread the same way with `model: "claude-opus-5-5"` and the issue's effort, and end the turn.
 - Otherwise the thread stays on Fable until it ends. If Fable's usage limit is reached, the thread moves to Opus 5.5 high; if the thread stopped on the limit, Filipe switches it.
-- Follow any model exceptions in the project's "Agent workflow" block.
+- Follow any model exceptions in the project's "Agent workflow" block. In batch mode, one may run Lo batches on Sonnet 5.5 ("Batch mode" below).
 
 ## T3 threads
 
 - One thread per issue, titled `ISSUEID-short description` (for example `P1-03-account signup`). Never take a second issue into a thread: two issues in one thread is how PRs end up stacked.
-- Every issue thread works in its own git worktree, on its own branch, never in a project's main checkout. Two threads in one checkout commit into each other's branches. Start the thread in a worktree (the `--worktree` flag below, or "New worktree" in the T3 thread settings). A thread that finds itself in a main checkout moves itself into a worktree before its first edit (`issue-cycle`, step 2).
+- Every issue thread works in its own git worktree, on its own branch, never in a project's main checkout. Two threads in one checkout commit into each other's branches. The one exception is the batch-mode coordinator, which edits nothing ("Batch mode" below). Start the thread in a worktree (the `--worktree` flag below, or "New worktree" in the T3 thread settings). A thread that finds itself in a main checkout moves itself into a worktree before its first edit (`issue-cycle`, step 2).
 - Never switch the branch of a checkout you did not create. `~/.agents` is the live copy that `install.sh` links into `~/.claude`, so it always stays on `main`; agent-config work happens in a worktree like any other repo's.
 - Parallel threads in one repo must not share a dev database, a fixed port or another stateful resource either. The project's "Shared resources" line says how each worktree keeps its own.
 - Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-5 --worktree origin/main --branch <type>/<slug> -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
@@ -140,6 +142,21 @@ Each project's "Agent workflow" block names the project-management framework tha
 - The dev never asks Filipe to merge while a check is red, cancelled, timed out or still running, or while the PR conflicts with `main`. It fixes the check or waits for it. The handoff lists each check with its state.
 - `change-ledger finish` prints a `not ready to merge` line while any of these holds.
 - A check that cannot pass for a reason outside the PR (a broken runner, an outage, a timeout caused elsewhere) is not the dev's to wave through. The dev adds a `- blocked:` line under "Questions and decisions" naming the check, the cause and the issue that fixes it (filed as "A bug or issue found during the work" when none exists), and hands back the PR as blocked, not as ready. Whether to merge anyway is Filipe's.
+- In batch mode, the handoff of a Lo or Med PR goes to the coordinator instead of Filipe, as one line ("Batch mode" below); the coordinator merges only under the same conditions.
+
+## Batch mode
+
+A project runs batch mode while its "Agent workflow" block, on `origin/main` (or `origin/master`), has a `- **Batch mode …**` line naming its batch-mode file (aconta: `docs/batch-mode.md`). One coordinator thread runs batches of issues in parallel, approves Lo and Med plans and merges green Lo and Med PRs; Hi plans and Hi merges stay with Filipe. The rules below are defaults: the project's batch-mode file or "Agent workflow" block may change any of them, but may only narrow the merge rules, never widen them.
+
+- **Coordinator.** One thread in the project's main checkout on `main`, the exception to "T3 threads". It reads, fetches and merges there; it never edits files, commits or switches that checkout's branch, and it does no issue work itself. It groups the open work into batches and runs 3 or 4 issue threads at once.
+- **Batches.** A thread holds a batch of issues on one screen or area, the exception to "one thread per issue". Its one PR closes each of them (a `Closes #<N>` line per issue). The batch takes the highest risk of its issues, and the size of the whole batch.
+- **Plans.** A plan that stops ("What the rating decides" and the project's `Plan stops` line) goes to the coordinator when the batch is Lo or Med risk, and to Filipe when it is Hi. The thread records `- plan approved: coordinator, <adjustments or "as proposed">`.
+- **Reviews.** One `code-reviewer` round, one fix round, then a re-check of the fixes only. A finding that is not a bug, a security issue or a hard-rule break is listed in the PR as a follow-up, not fixed. A finding still open after the re-check goes to Filipe ("Reviewers"). `po-reviewer` runs only on Hi work, on the plan and the finished branch. For UI work, the `browser-proof` table is the acceptance evidence.
+- **Handoff.** The issue thread sends the coordinator one line: the PR, each check with its state, and each reviewer's verdict. The coordinator reads only that line.
+- **Merge.** The coordinator merges a PR only when it is Lo or Med risk and "Merge handoff" holds (every check green, no conflict, a stacked PR's base is `main`), with `gh pr merge <n> --merge` typed alone. It hands Hi PRs to Filipe. The `bash-policy.py` hook allows that command only from a main checkout on `main` whose `AGENTS.md` on `origin/main` has the line, and denies every other merge, including from a worktree, a subagent or another project, with any other flag, and through `gh api`. The hook cannot see a PR's risk: the Lo and Med limit is the coordinator's rule alone.
+- **Models.** A project's `Model exceptions` line may run Lo batches on Sonnet 5.5. Med batches run on Opus 5.5 medium, Hi or Lg ones on Opus 5.5 high ("Model policy").
+- **Cost.** The target is about 15M tokens per PR. Every 5 merges, the coordinator runs `change-ledger stats --since <batch-mode start date>` and flags to Filipe each PR over 20M.
+- **End.** Batch mode ends when a merged PR removes the line and the project's main checkout fetches it; until that fetch, the hook still allows the coordinator's merge.
 
 ## CI
 
