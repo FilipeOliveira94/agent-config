@@ -1858,7 +1858,7 @@ class EpicsFlow(FlowBase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("reset", "-q", "HEAD~1")
-        self.assertIn("1 commits behind origin/main", cl.behind_line(self.repo))
+        self.assertIn("behind origin/main by 1 commit(s)", cl.behind_line(self.repo))
 
     def test_legacy_aliases(self):
         self.assertEqual(cl.legacy_aliases(self.repo, "DEM"), {})  # no old roadmap

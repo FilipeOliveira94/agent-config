@@ -3729,7 +3729,7 @@ def behind_line(top) -> str | None:
     for name in ("main", "master"):
         count = git(top, "rev-list", "--count", f"HEAD..origin/{name}")
         if count is not None:
-            return (f"warning: this checkout is {count} commits behind origin/{name}; rebase or merge it before "
+            return (f"warning: this checkout is behind origin/{name} by {count} commit(s); rebase or merge it before "
                     "planning, since AGENTS.md may be stale\n") if count != "0" else None
     return None
 
@@ -4247,6 +4247,7 @@ def cmd_roadmap(args) -> None:
     path, rel = checkout_roadmap(info)
     block = read_block(info[2])
     aliases = legacy_aliases(info[2], block["prefix"]) if block["framework"] == "epics" else {}
+    sync(con, [project["name"]], limit=30, roadmaps=False, report=lambda s: None)  # merges since start count
     current, _ = find_current(con, project, info)  # the milestone-close PR's own change counts before its merge
     ledger = {issue: rec for (proj, issue), rec in
               ledger_ratings(con, project["name"], aliases, current["id"] if current else None).items()}
