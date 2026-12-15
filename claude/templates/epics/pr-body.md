@@ -1,4 +1,4 @@
-<!-- PR body lines for the epics framework, at the end of "## Summary" or right after it. -->
+<!-- PR body lines for the epics framework, at the top of the PR text, above "## What changed". -->
 
 Closes #<issue>
 Part of #<epic>

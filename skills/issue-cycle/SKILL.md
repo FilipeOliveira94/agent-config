@@ -27,11 +27,10 @@ Between the two, keep the PR text in the file `start` printed. Under its "Questi
   - Copy the reviewer's verdict word; `change-ledger` reads only these. `code-reviewer`: PASS, BLOCK or NEEDS INPUT. `po-reviewer`: APPROVED, CHANGES NEEDED, NEEDS FILIPE or NEEDS INPUT. A project reviewer with no verdict list: BLOCK when it reports a critical or high-severity finding or a failed must-check item (the rule `code-reviewer` uses), PASS otherwise.
   - BLOCK and CHANGES NEEDED count as blocking rounds. A reviewer that answers in other words, such as ACCEPT WITH NOTES or REJECT, is still read (as APPROVED or CHANGES NEEDED), but write the defined word.
 - Each change he asks for after the PR opened, in review or in the thread: `- feedback: <what he asked>`.
-- Each commit you push after the PR opened that he did not ask for (a missed step, a fix you found, a late review round): a `- lesson for …` line on what would have caught it before the PR opened. A merge of `main` into the branch needs no line.
 - Each bug or issue found during the work that got a roadmap row and a GitHub issue (as the project's framework says, "Framework" in `workflow.md`): `- new issue: <ID> #<N>: <how it was found>`.
-- When a question, a feedback round or a second review round could have been avoided: `- lesson for <AGENTS.md, workflow.md, the issue, a test, CI>: <what would have prevented it>`.
+- At most one lesson per PR, and only when a review round blocked (BLOCK or CHANGES NEEDED): `- lesson for <AGENTS.md, workflow.md, the issue, a test, CI>: <what would have prevented that block>`. `finish` records nothing else: a lesson in a PR with no blocking round is dropped, and only the first of several is kept. Filipe reviews the open lessons every 15 days.
 
-The section is published with the PR, so Filipe sees it in review. Never put secrets or personal data in it.
+The section is published with the PR, folded under the ledger record ("5. Deliver"). Never put secrets or personal data in it.
 
 ## Size and risk
 
@@ -72,7 +71,7 @@ The roadmap rules depend on the project's framework, which `start` prints ("Fram
 - **`epics`** (`claude/frameworks/epics.md`): the same rules at milestone start and end. The scope and acceptance are in the GitHub issue body, not the roadmap. When the body's Acceptance is `To be written when the issue is planned` (`start` says so), the plan writes the acceptance; on approval, put it in the issue body with `gh issue edit <N> --body-file <file>` in the same command as the first implementation step. `start` prints `Milestone start` or `Milestone end` when this issue is one; at milestone end the plan also covers the release notes and the milestone-close checklist (`change-ledger milestone` prints both). A rating the plan raises also updates the issue's `risk:` or `size:` label.
 - **`none`**: no roadmap rules; the plan and the PR state the rating.
 
-When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: write the handoff file ("Compaction points" below) and end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. An answer in his own words is restated there as concrete behaviour (a sketch for UI) before it is mapped to an option; stop to confirm only when two readings lead to different behaviour. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
+When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. An answer in his own words is restated there as concrete behaviour (a sketch for UI) before it is mapped to an option; stop to confirm only when two readings lead to different behaviour. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
 
 ## 2. Implement
 
@@ -89,7 +88,7 @@ Outside Claude Code, after step 1, run `git worktree add -b <type>/<slug> .claud
 
 Branch from an up-to-date `origin/main`. A thread started with `--worktree origin/main --branch …` is already on its branch; run `git fetch origin && git rebase origin/main` before the first edit, since T3 branched from whatever `origin/main` was then, and re-read the "Agent workflow" block of `AGENTS.md` in the same command. Prefer not to branch from another open PR's branch: if the issue depends on an open PR, wait for it to merge. If stacking cannot be avoided, follow "Stacked PRs" in `workflow.md`: the PR body says "stacked on #N; retarget to `main` once #N merges", never "merge #N first".
 
-Keep calls few and their output small ("Context size" in `workflow.md`). Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When you copy a file in, check in the same command that it is not empty (`wc -c`, or `diff` against its source). When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
+Make the smallest change that makes the accepted behavior true. Do not add confirmations, restrictions or steps the issue did not ask for. When you copy a file in, check in the same command that it is not empty (`wc -c`, or `diff` against its source). When extracting repeated logic or choosing module boundaries, consult the `module-boundaries` skill; the project's existing architecture prevails.
 
 A bug or issue found along the way that is not this issue's acceptance: record it as the framework says, then add its `- new issue:` line. Do not fix it in this PR unless the acceptance needs it.
 - `phases`: add its row to the roadmap and create its GitHub issue in the same change: `git commit … && change-ledger issues --create <ID> --yes`.
@@ -120,12 +119,22 @@ Fix the critical findings and the NOT MET criteria, run every check again in the
 
 ## 5. Deliver
 
-Conventional commits, push of the branch and a PR. End each commit command with `git diff --stat origin/main...HEAD`, and push only when it lists the issue's files alone. Before pushing more work to a branch that already has a PR, check in that command that `gh pr view <N> --json state` says OPEN; if it says MERGED, start a follow-up branch from `origin/main`. Write the PR text in the file `start` created, above its "Questions and decisions" section:
-- `## Summary`: what was done and how it meets the acceptance. Its first paragraph becomes the ledger's summary, so make it one or two sentences on what changed and why;
-- the rating (Size and Risk), expected and seen, and whether it changed along the way. `finish --seen-risk --seen-size` records the seen half; the roadmap gets it at the end of the phase (or milestone);
-- checks and tests run, with the relevant output;
-- each reviewer's final verdict, or which gates were skipped and why;
-- what stays open or was left out;
+Conventional commits, push of the branch and a PR. End each commit command with `git diff --stat origin/main...HEAD`, and push only when it lists the issue's files alone. Before pushing more work to a branch that already has a PR, check in that command that `gh pr view <N> --json state` says OPEN; if it says MERGED, start a follow-up branch from `origin/main`. Write the PR text in the file `start` created. The top is for Filipe: short, in this order, and a section with nothing to say is left out, not filled with "none".
+- `## What changed`: one or two sentences on what changed and why (its first paragraph becomes the ledger's summary), then at most five bullets.
+- `## Look at`: the core files to review, each with a few words on why; not every file in the diff.
+- `## Risks and limits accepted`: the risks taken, the limitations accepted and what was not verified, each with its reason.
+- `## Owner actions`: what Filipe runs or sets before or after the merge.
+- `## Decisions for later`: decisions in this PR that bind future work (a schema, a contract, an ADR, a convention).
+- `## New issues`: each issue filed during the work, and why.
+- `## Tests`: a table of one or two rows, `| Test | Asserts |`, naming what the key tests prove, not every command run.
+
+Below that, fold the record the ledger and the reviewers need, so it does not reach Filipe's first read: a `<details><summary>Ledger record: rating, checks, reviews, questions</summary>` line, a blank line, then:
+- `## Rating`: Size and Risk, expected and seen, and whether it changed along the way. `finish --seen-risk --seen-size` records the seen half; the roadmap gets it at the end of the phase (or milestone);
+- `## Checks`: the checks and tests run, with the relevant output, and the `browser-proof` table when there is one;
+- the "Questions and decisions" section, with each reviewer's final verdict as its last reviewer line (or which gates were skipped and why); no separate Reviewers section;
+- a closing `</details>` line, the last line of the file.
+
+Above everything, the issue links:
 - `Closes #<N>` for each GitHub issue the PR completes (the number `start` printed), and `Refs #<N>` for one it only advances. Filipe's merge closes them; no agent closes an issue. Without one of them, `finish` fails and records nothing; a PR that deliberately links no issue passes `--no-issue-link "<why>"` and says why in a `No issue link: <why>` line of the text (the repo's PR-text check reads it). Under `none` there is no such check.
 - under `epics`, also `Part of #<epic>`, or `Closes #<epic>` when this is the epic's last open sub-issue: `start` prints the exact lines, and `finish` fails without them. In a T3 thread, link both the issue (`link_issue`) and the PR (`link_pull_request`).
 
@@ -138,17 +147,4 @@ Open the PR and finish the ledger in one command: `gh pr create --title "<title>
 - A check that cannot pass for a reason outside the PR: add `- blocked: <check> fails because <cause>; fixed by <ID> #<N>` under "Questions and decisions" (file that issue first when there is none) and hand back the PR as blocked, not as ready. Whether to merge anyway is Filipe's ("Merge handoff" in `workflow.md`).
 - When `finish` warns about a line it cannot read, or a missing plan line, fix the PR text. Then run `gh pr edit --body-file <PR text file> && change-ledger finish` in one command.
 
-Stop there. Do not merge, do not delete the branch (GitHub deletes it on merge), do not run CD. Fixes requested in review go in as new commits on the same branch. Run every check again, and in a `reviewed` project a `code-reviewer` round with the feedback as its goal (unless the commit is docs or text only, or the project's "Skip review" line covers it); its BLOCK counts toward the 3-round trigger in step 4. Add `- feedback: <what Filipe asked>` and the reviewer's line to the PR text, plus a lesson line when the round could have been avoided. Then check the PR is still open, push, update the PR and finish in one command: `gh pr view <N> --json state -q .state | grep -qx OPEN && git push && gh pr edit --body-file <PR text file> && change-ledger finish`.
-
-## Compaction points
-
-Every model call re-reads the whole conversation, so a long thread pays for its early phases on every later call. Two points hold all of an issue's state on disk; only there may the thread be compacted. The model cannot run `/compact`; Filipe types it, and only when the thread is large.
-
-1. **When the plan stops** (step 1), before ending the turn, and **when the PR opens** (step 5), in the turn that hands the PR back, once the PR exists and its checks have a state (the same command as the final `change-ledger finish`): write `change-ledger-<N>-handoff.md` next to the PR text file (the same `<N>`; the `change-ledger-*.md` pattern keeps it out of git). It starts with "Load the `issue-cycle` skill, then continue <issue ID> (rating <Risk>/<Size>) from this file", and holds what the next phase needs and the conversation would otherwise carry:
-   - at the plan stop: the plan as presented, the questions put to Filipe, the branch and checkout path, the PR text file path;
-   - at the PR: the PR number and URL, the branch and checkout path, the PR text file path, each check with its state, the open review findings and what is still owed (owner actions, a `finish` re-run).
-2. Run `change-ledger context` in the same command that writes the file, never in a command of its own. It prints the thread's context size and whether it is over the threshold (150k by default; `$CHANGE_LEDGER_COMPACT_AT` overrides it).
-3. Only when it says `suggest /compact`, end the message with this line for Filipe to send before his reply: `/compact Keep only: <issue ID>, the path of change-ledger-<N>-handoff.md, and that the next turn loads the issue-cycle skill and reads that file first.` Otherwise say nothing about compaction.
-4. A turn that starts after a compaction first loads the `issue-cycle` skill, reads the handoff file and the PR text file, then re-runs the checkout check from step 2 before any other step.
-
-Never suggest a compaction anywhere else: not during implementation, not between review rounds.
+Stop there. Do not merge, do not delete the branch (GitHub deletes it on merge), do not run CD. Fixes requested in review go in as new commits on the same branch. Run every check again, and in a `reviewed` project a `code-reviewer` round with the feedback as its goal (unless the commit is docs or text only, or the project's "Skip review" line covers it); its BLOCK counts toward the 3-round trigger in step 4. Add `- feedback: <what Filipe asked>` and the reviewer's line to the PR text, above the closing `</details>`. Then check the PR is still open, push, update the PR and finish in one command: `gh pr view <N> --json state -q .state | grep -qx OPEN && git push && gh pr edit --body-file <PR text file> && change-ledger finish`.
