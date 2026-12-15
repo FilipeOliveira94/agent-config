@@ -41,7 +41,7 @@ Prefixes: aconta `ACO`, pedsletter `PDL`, open-data-platform `ODP`, plantao `PLT
 - Every issue's ID is `<prefix>-<GitHub issue number>`, so issue #57 in plantao is `PLT-57`. The title is `<ID>: <title>`. After the migration an ID never changes.
 - Legacy IDs (`P1-03`, `P3-21`, `7.2`) are replaced at the migration: `P1-03: Account signup` on issue #12 becomes `PLT-12: Account signup`. Before the retitle, `migrate` comments `Formerly P1-03: …` on the issue, so a search for the old ID still finds it, and `change-ledger start` still finds the issue of a change begun under the old ID. `docs/history/ROADMAP-phases.md` keeps the old IDs.
 - An ID is read from the start of a title, before the first colon: `^([A-Z]{2,4}-\d+)\s*:`, and its number is the issue's own.
-- An issue is created first and retitled with its number right after (`change-ledger issues --new` does both).
+- An issue is created first and retitled with its number right after (`change-ledger issues --new` does both). Every new issue goes through it, including one filed outside an issue thread, so it gets its parent epic and roadmap row.
 
 ## Issues
 
@@ -111,7 +111,7 @@ Take the first that fits:
 - `ROADMAP.md` (`claude/templates/epics/ROADMAP.md`): an Epics table, then one table per open milestone, then the later-work sections, then delivered milestones (Q4). Columns: ID, Title, Epic, Type, Milestone, Expected/Seen Risk, Expected/Seen Size, Status. Each rating cell is `expected/seen` (`Med/-`, then `Med/Hi`).
 - Status is `Planned`, `In progress`, `Delivered`, `Verified` or `Withdrawn`.
 - The roadmap changes at milestone start and end, not in every issue PR (neighbouring rows conflict):
-  - **Milestone start:** the first issue PR of a milestone checks its issues: each has a current rating on its labels and the expected halves in its row, and its dependencies are set. The PR fixes the rows that lack them.
+  - **Milestone start:** the first issue PR of a milestone checks its issues: each has a current rating on its labels and the expected halves in its row, and its dependencies are set. The PR fixes the rows that lack them, in its first commit.
   - **During the milestone:** issue PRs leave roadmap rows alone, except a new issue's row (added in the PR that found it) and a row whose scope Filipe changed in feedback. Ratings given in a plan, raised ratings and seen ratings go to the ledger (`change-ledger finish --risk --size --seen-risk --seen-size`). A raised expected rating also updates the issue's labels.
   - **Milestone end:** the PR of the milestone's last open issue records its own seen rating (`change-ledger set --seen-risk … --seen-size …`), runs `change-ledger roadmap --write`, sets the Status of the milestone's rows, writes the release notes and walks the milestone-close checklist (`claude/templates/epics/milestone-close.md`). `change-ledger milestone` prints the checklist and a draft of the notes. The PR passes `--owner-actions "close milestone <title>"`.
   - **Per-issue rows:** with `**Roadmap rows:** per issue`, each issue PR also sets its own row's Status.

@@ -1830,6 +1830,36 @@ class EpicsFlow(FlowBase):
         self.assertEqual((rows["DEM-150"]["risk"], rows["DEM-150"]["size"]), (("Med", "Med"), ("Md", "Md")))
         self.assertEqual((rows["DEM-160"]["risk"], rows["DEM-160"]["size"]), (("Lo", None), ("Sm", None)))
 
+    def test_roadmap_takes_seen_halves_only_from_merged_and_current_changes(self):
+        (self.repo / "ROADMAP.md").write_text(
+            "# Roadmap\n\n| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status |\n| --- | --- | --- | --- | --- |\n"
+            "| DEM-1 | Done | Lo/- | Sm/- | Delivered |\n| DEM-2 | In flight | Lo/- | Sm/- | Planned |\n"
+            "| DEM-3 | This PR | Lo/- | Sm/- | Planned |\n")
+        self.git("checkout", "-q", "-b", "feat/close")
+        self.run_cli("roadmap")  # registers the project
+        with closing(cl.connect()) as con:
+            cl._CONNECTIONS.remove(con)
+            for issue, status, branch in (("DEM-1", "merged", "a"), ("DEM-2", "pr_open", "b"),
+                                          ("DEM-3", "in_progress", "feat/close")):
+                con.execute("INSERT INTO changes(project, issue, title, status, branch, seen_risk, seen_size, "
+                            "created_at, updated_at) VALUES ('demo', ?, 'x', ?, ?, 'Med', 'Md', ?, ?)",
+                            (issue, status, branch, ts(-1), ts(-1)))
+            con.commit()
+        self.run_cli("roadmap", "--write")
+        rows = cl.parse_roadmap((self.repo / "ROADMAP.md").read_text())
+        self.assertEqual(rows["DEM-1"]["risk"], ("Lo", "Med"))
+        self.assertEqual(rows["DEM-2"]["risk"], ("Lo", None))  # in flight: its seen half waits for its merge
+        self.assertEqual(rows["DEM-3"]["size"], ("Sm", "Md"))
+
+    def test_behind_line_warns_when_origin_is_ahead(self):
+        self.assertIsNone(cl.behind_line(self.repo))  # no origin ref fetched
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertIsNone(cl.behind_line(self.repo))
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("reset", "-q", "HEAD~1")
+        self.assertIn("behind origin/main by 1 commit(s)", cl.behind_line(self.repo))
+
     def test_legacy_aliases(self):
         self.assertEqual(cl.legacy_aliases(self.repo, "DEM"), {})  # no old roadmap
         old = self.repo / cl.OLD_ROADMAP

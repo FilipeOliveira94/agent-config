@@ -3363,15 +3363,17 @@ def load_rows(con, project: str | None = None, since: str | None = None) -> list
 RATING_FIELDS = ("exp_risk", "seen_risk", "exp_size", "seen_size")
 
 
-def ledger_ratings(con, project: str | None = None,
-                   aliases: dict[str, str] | None = None) -> dict[tuple[str, str], dict]:
+def ledger_ratings(con, project: str | None = None, aliases: dict[str, str] | None = None,
+                   seen_also: int | None = -1) -> dict[tuple[str, str], dict]:
     """(project, issue) -> the ledger's rating halves, each from the oldest change that has it.
 
     The oldest change is the issue's own PR; later ones are follow-ups (a fix, "record as verified").
     Closed and abandoned changes are left out, so a dropped attempt never hides a rating. `aliases`
-    maps a legacy ID to its ID after the epics migration (legacy_aliases), so both count as one issue."""
-    query = ("SELECT project, issue, " + ", ".join(RATING_FIELDS) + " FROM changes WHERE issue IS NOT NULL "
-             "AND status NOT IN ('closed', 'abandoned')")
+    maps a legacy ID to its ID after the epics migration (legacy_aliases), so both count as one issue.
+    With `seen_also` other than -1, seen halves come only from merged changes and the change with that
+    id (None: no other), so a roadmap write never records an in-flight issue's seen rating."""
+    query = ("SELECT id, status, project, issue, " + ", ".join(RATING_FIELDS) + " FROM changes "
+             "WHERE issue IS NOT NULL AND status NOT IN ('closed', 'abandoned')")
     params: list = []
     if project:
         query += " AND project = ?"
@@ -3379,8 +3381,9 @@ def ledger_ratings(con, project: str | None = None,
     out: dict[tuple[str, str], dict] = {}
     for r in con.execute(query + " ORDER BY id", params):
         rec = out.setdefault((r["project"], (aliases or {}).get(r["issue"], r["issue"])), {})
+        final = seen_also == -1 or r["status"] == "merged" or r["id"] == seen_also
         for f in RATING_FIELDS:
-            if r[f] and f not in rec:
+            if r[f] and f not in rec and (final or not f.startswith("seen_")):
                 rec[f] = r[f]
     return out
 
@@ -3720,6 +3723,17 @@ def validated(value: str | None, allowed: tuple, flag: str) -> str | None:
     die(f"{flag} takes {', '.join(allowed)}, not {value!r}", 2)
 
 
+def behind_line(top) -> str | None:
+    """A warning line when the checkout lacks commits of origin's default branch (as last fetched):
+    its AGENTS.md, and so the Framework and Agent workflow lines read from it, may be stale."""
+    for name in ("main", "master"):
+        count = git(top, "rev-list", "--count", f"HEAD..origin/{name}")
+        if count is not None:
+            return (f"warning: this checkout is behind origin/{name} by {count} commit(s); rebase or merge it before "
+                    "planning, since AGENTS.md may be stale\n") if count != "0" else None
+    return None
+
+
 def cmd_start(args) -> None:
     con = connect()
     project, info = here(con, args.project)
@@ -3769,6 +3783,8 @@ def cmd_start(args) -> None:
     record_session(con, cid)
     con.commit()
     print(headline)
+    if info:
+        print(behind_line(info[2]) or "", end="")
     print("\n".join(dev_lines(con.execute("SELECT * FROM v_changes WHERE id = ?", (cid,)).fetchone(), model, effort)))
     notes = notes_file(info[2], cid) if info else None
     if notes:
@@ -4231,7 +4247,10 @@ def cmd_roadmap(args) -> None:
     path, rel = checkout_roadmap(info)
     block = read_block(info[2])
     aliases = legacy_aliases(info[2], block["prefix"]) if block["framework"] == "epics" else {}
-    ledger = {issue: rec for (proj, issue), rec in ledger_ratings(con, project["name"], aliases).items()}
+    sync(con, [project["name"]], limit=30, roadmaps=False, report=lambda s: None)  # merges since start count
+    current, _ = find_current(con, project, info)  # the milestone-close PR's own change counts before its merge
+    ledger = {issue: rec for (proj, issue), rec in
+              ledger_ratings(con, project["name"], aliases, current["id"] if current else None).items()}
     text, changed, differ = roadmap_updates(path.read_text(), ledger)
     if differ:
         print("Filled in the roadmap and different in the ledger (left as is; fix by hand if the roadmap is wrong):\n")
