@@ -642,7 +642,7 @@ class Flow(FlowBase):
         self.assertIn("1 review (0 blocking)", out)
         self.assertIn("no PR on GitHub", out)
         self.assertIn("rated Med/Md, so the plan went to Filipe", err.getvalue())
-        self.assertIn("no \"## Summary\" paragraph", err.getvalue())  # the template's Summary is still empty
+        self.assertIn("no \"## What changed\" paragraph", err.getvalue())  # the PR text has no What changed yet
 
     ISSUES_ROADMAP = ("| ID | Title | Expected/Seen Risk | Expected/Seen Size | Status | Acceptance |\n"
                       "| --- | --- | --- | --- | --- | --- |\n"
@@ -873,7 +873,7 @@ class Flow(FlowBase):
         self.run_cli("log", "ask", "--reason", "access", "need the deploy token")  # a correction, not from the file
         with notes.open("a", encoding="utf-8") as f:
             f.write("- context: where is the config? Answer: config/app.toml\n"
-                    "- code-reviewer: PASS\n- lesson for AGENTS.md: name the config file\n")
+                    "- code-reviewer: BLOCK, config path wrong\n- lesson for AGENTS.md: name the config file\n")
         with mock.patch("sys.stderr", io.StringIO()):
             self.run_cli("finish", "--no-sync")
         self.assertEqual((self.row()["asks"], self.row()["asks_access"]), (2, 1))
@@ -892,7 +892,7 @@ class Flow(FlowBase):
         self.assertEqual(self.row()["asks"], 2)
 
         with notes.open("a", encoding="utf-8") as f:  # the same lines again, one feedback round, a reworded lesson
-            f.write("- context: where is the config? Answer: config/app.toml\n- code-reviewer: PASS\n"
+            f.write("- context: where is the config? Answer: config/app.toml\n- code-reviewer: BLOCK, config path wrong\n"
                     "- feedback: shorter name\n- lesson for AGENTS.md: name the config file in AGENTS.md\n")
         with mock.patch("sys.stderr", io.StringIO()):
             self.run_cli("finish", "--no-sync")
@@ -910,6 +910,26 @@ class Flow(FlowBase):
             self.run_cli("finish", "--no-sync")
         self.assertEqual([(x["id"], x["target"]) for x in self.query("SELECT id, target FROM lessons")],
                          [(lessons[0]["id"], "README.md")])
+
+    def test_finish_keeps_one_lesson_and_only_after_a_blocking_round(self):
+        out = self.run_cli("start", "--title", "Small fix", "--no-sync")
+        notes = Path(re.search(r"PR text: (\S+)", out).group(1))
+        notes.write_text("## What changed\n\nFixed the path.\n\n## Questions and decisions\n\n"
+                         "- code-reviewer: PASS\n- lesson for AGENTS.md: kept once a round blocks\n", encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.run_cli("finish", "--no-sync")
+        self.assertIn("1 lesson not recorded", err.getvalue())
+        self.assertEqual(self.query("SELECT id FROM lessons"), [])
+        self.assertEqual(self.row()["summary"], "Fixed the path.")  # "What changed" stands in for "Summary"
+
+        with notes.open("a", encoding="utf-8") as f:
+            f.write("- po-reviewer: CHANGES NEEDED, a criterion NOT MET\n- lesson for the issue: the second one\n")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.run_cli("finish", "--no-sync")
+        self.assertIn("only the first lesson recorded", err.getvalue())
+        self.assertEqual([x["text"] for x in self.query("SELECT text FROM lessons")], ["kept once a round blocks"])
 
     def test_finish_reads_the_pr_text_from_github_when_the_file_is_gone(self):
         out = self.run_cli("start", "--title", "Fix", "--no-sync")
@@ -1176,42 +1196,6 @@ class Flow(FlowBase):
         path.write_bytes(b"not a database")
         self.assertEqual(cl.t3_sessions(), {})
 
-    def test_context_reads_the_latest_main_call_and_compares_it_to_the_threshold(self):
-        sid = "cccccccc-0000-4000-8000-000000000000"
-        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
-        os.environ.pop("CHANGE_LEDGER_COMPACT_AT", None)
-        self.addCleanup(os.environ.pop, "CHANGE_LEDGER_COMPACT_AT", None)
-
-        def call(mid, read, write=0, out=0, fresh=0):
-            return {"type": "assistant", "message": {"id": mid, "usage": {
-                "input_tokens": fresh, "cache_read_input_tokens": read,
-                "cache_creation_input_tokens": write, "output_tokens": out}}}
-        self.transcript(sid, [call("m1", 300_000), call("m2", 90_000, 1_000), call("m2", 90_000, 1_000, out=500, fresh=2),
-                              {"type": "user", "message": {"content": "/compact"}}, call("m3", 0)],
-                        subagents=[[call("s1", 900_000)]])
-        self.assertEqual(cl.session_context(sid), 91_502)  # m2 with its largest counts; m3 is synthetic; s1 a subagent
-        out = self.run_cli("context")
-        self.assertIn("context 91.5k, under the 150.0k threshold: do not suggest /compact", out)
-        self.assertIn("over the 50.0k threshold: suggest /compact", self.run_cli("context", "--threshold", "50k"))
-        os.environ["CHANGE_LEDGER_COMPACT_AT"] = "0.05M"
-        self.assertIn("suggest /compact", self.run_cli("context"))
-        self.assertIn("under the 200.0k", self.run_cli("context", "--threshold", "200000"))
-        self.assertIn("context unknown", self.run_cli("context", "--session", "dddddddd-0000-4000-8000-000000000000"))
-        self.assertIn("context unknown", self.run_cli("context", "--session", "../*"))  # not a session id: no glob
-        for bad in ("lots", "0", "-5k", "9" * 400):
-            with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
-                self.run_cli("context", "--threshold", bad)
-        os.environ["CHANGE_LEDGER_COMPACT_AT"] = "lots"
-        err = io.StringIO()
-        with self.assertRaises(SystemExit), mock.patch("sys.stderr", err):
-            self.run_cli("context")
-        self.assertIn("$CHANGE_LEDGER_COMPACT_AT: not a token count", err.getvalue())
-        os.environ["CHANGE_LEDGER_COMPACT_AT"] = "0.05M"
-        boom = mock.Mock(side_effect=AssertionError("no process or network on the context path"))
-        with mock.patch.object(subprocess, "run", boom), mock.patch.object(subprocess, "Popen", boom), \
-                mock.patch("socket.socket", boom), mock.patch("socket.create_connection", boom):
-            self.assertIn("context 91.5k", self.run_cli("context"))
-        boom.assert_not_called()
 
     def test_wrong_types_in_a_transcript_are_ignored(self):
         path = Path(self.tmp.name) / "odd.jsonl"

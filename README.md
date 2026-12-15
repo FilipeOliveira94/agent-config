@@ -77,12 +77,12 @@ Paste the output into the app's skill, or ask Claude in the app to propose the u
 
 ## Change ledger
 
-`change-ledger` keeps one row per change, per project, in a local SQLite database. It shows which PRs merge without rework, and why work stops for Filipe. Agents write twice per issue: `start` when the work begins and `finish` when the PR opens. In between, they list each question, plan answer, review round and feedback round under "Questions and decisions" in the PR text, which `finish` reads. `change-ledger sync` reads everything else from GitHub and from each project's roadmap and `AGENTS.md` on the default branch. `change-ledger context` prints the running thread's context size from its local transcript, so `issue-cycle` suggests `/compact` only above a threshold (150k by default). The rules for agents are the "Change ledger" section of `claude/workflow.md`.
+`change-ledger` keeps one row per change, per project, in a local SQLite database. It shows which PRs merge without rework, and why work stops for Filipe. Agents write twice per issue: `start` when the work begins and `finish` when the PR opens. In between, they list each question, plan answer, review round and feedback round under "Questions and decisions" in the PR text, which `finish` reads. `change-ledger sync` reads everything else from GitHub and from each project's roadmap and `AGENTS.md` on the default branch. The rules for agents are the "Change ledger" section of `claude/workflow.md`.
 
 | Command | What it does |
 | --- | --- |
 | `start` | Records a change when the work begins, creates its PR text file at the checkout's top (git-ignored through `info/exclude`), prints the dev's model and effort (with a warning when a Hi or Lg change runs below high), and prints the brief |
-| `finish` | When the PR opens, and after each feedback round: records what the PR text lists under "Questions and decisions", the summary (the first paragraph of its Summary) and the seen rating, then prints the PR's CI and conflicts, and a `not ready to merge` line while a check is not green or the PR conflicts. It fails, recording nothing, when the change's GitHub issue has no `Closes #N` or `Refs #N` in the PR text, or cannot be confirmed (lookup failure, `--no-sync`); under `epics` it also needs `Part of #<epic>` (`Closes #<epic>` on the epic's last open sub-issue); under `none` it checks no link. `--no-issue-link "<why>"` is the escape for a PR that links no issue. A second run brings the record in line with the section: lines already recorded keep their time, lessons keep their number, and what `log` wrote stays. When the file is gone, it reads the PR text from GitHub |
+| `finish` | When the PR opens, and after each feedback round: records what the PR text lists under "Questions and decisions", the summary (the first paragraph of its What changed, or of a Summary in older PRs) and the seen rating, then prints the PR's CI and conflicts, and a `not ready to merge` line while a check is not green or the PR conflicts. It fails, recording nothing, when the change's GitHub issue has no `Closes #N` or `Refs #N` in the PR text, or cannot be confirmed (lookup failure, `--no-sync`); under `epics` it also needs `Part of #<epic>` (`Closes #<epic>` on the epic's last open sub-issue); under `none` it checks no link. `--no-issue-link "<why>"` is the escape for a PR that links no issue. A second run brings the record in line with the section: lines already recorded keep their time, lessons keep their number, and what `log` wrote stays. When the file is gone, it reads the PR text from GitHub |
 | `brief` | What `start` prints for the repo in the working directory: open PRs with CI, conflicts, merge order and edited files; work in progress, with changes idle for 3 days flagged; open lessons; last 30 days. Syncs that project first |
 | `set`, `log`, `lesson` | Corrections: one field, or one event. An event added with `log` counts on top of the PR text, so never log a line the PR text already lists. `lesson` also lists lessons and marks one applied or dropped |
 | `sync` | Reads PRs (state, lines, CI, conflicts, commits after opening, merge time) and roadmap ratings. Finds every clone under `~` owned by the `gh` user, PRs nobody logged included. Warns about a PR merged in the last 30 days whose merge commit is not on the default branch (a stacked PR merged into a branch that had already merged). Also reads Claude Code's transcripts for token counts (`--no-tokens` skips it) |
@@ -101,7 +101,7 @@ What a change records:
 | Field | Filled by | Why |
 | --- | --- | --- |
 | Project, issue, title, kind | `start`; sync for PRs it finds | Group by project and by roadmap issue; compare kinds (feat, fix, docs…) |
-| Summary | `finish`, from the first paragraph of the PR text's Summary | What changed and why, in one or two sentences |
+| Summary | `finish`, from the first paragraph of the PR text's What changed (or Summary) | What changed and why, in one or two sentences |
 | Expected/Seen Risk, Expected/Seen Size | `start` and `finish`; otherwise the issue's rating from the roadmap | Same tags and `expected/seen` cells as the roadmaps. During a phase the ledger is the only record of the seen half; `stats` and `report` take each half from the roadmap, and an empty one from the ledger (the issue's oldest change that has it; follow-up PRs and dropped attempts do not override it) |
 | Rating note | `start` and `finish` | Why a rating was set or raised |
 | Status and outcome | `start` and sync | planning → pr_open → merged or closed. A draft PR stays in_progress until it is marked ready. Outcome: clean merge, merged after rework, open, dropped |
@@ -115,7 +115,7 @@ What a change records:
 | Model, effort, T3 thread, profile | `start`, from the session | The model policy in practice (Fable on at most 10% of issues), effort against outcome, the thread to reopen |
 | Tokens | Sync, from Claude Code's transcripts under `~/.claude/projects` (subagent transcripts included) | Fresh input, output, cache reads and writes, calls, largest context, subagent share and models per change. A session matches a change by the session id `start` and `finish` record, then by the T3 thread (read-only from T3's state database), then by a feature branch it ran on; sessions that match nothing count as the project's unattributed total. A call written as several entries counts once. Totals stay after Claude Code deletes the transcripts (`cleanupPeriodDays`) |
 | Opened, merged, time to merge | Sync | How long PRs wait. Opened is when the PR was up for review: for a draft, when it was marked ready |
-| Lessons | `lesson for …` lines in the PR text, through `finish` | What would have prevented a question or a rework round, where the fix belongs, and the PR that applied it |
+| Lessons | One `lesson for …` line per PR, through `finish`, kept only when a review round blocked | What would have prevented the blocking round, where the fix belongs, and the PR that applied it; reviewed every 15 days |
 
 Definitions:
 - **Clean merge:** merged with no commit written after the PR was up for review and no feedback round.
@@ -136,7 +136,7 @@ The data lives in `~/.local/share/change-ledger/ledger.db` (set `CHANGE_LEDGER_D
 
 ## Code index and context tools
 
-Neither tool below is installed. Agents search code with Grep, Read and the Explore subagent ("Context size" in `claude/workflow.md`).
+Neither tool below is installed. Agents search code with Grep, Read and the Explore subagent ("Code search" in `claude/workflow.md`).
 
 - **CodeGraph** (@colbymchenry/codegraph, a symbol and call graph served over MCP) was installed on 2026-11-25 and removed on 2026-12-08. Issue threads run in worktrees, which had no index, and the rules sent them to Grep there. Reviewers never ran its CLI. From 2026-11-25 to 2026-12-08, 23 of about 580 sessions in the indexed repos called it. The repos are small (100 to 260 indexed files) and much of open-data-platform is SQL and YAML, which it does not index, so Grep and Read cost little more. Its `alwaysLoad` MCP server put its instructions into every session's context.
 - **Context Mode** (mksglu/context-mode) was evaluated and not installed on 2026-11-25: it needs Node 24.15, its hooks shorten output inside reviewer subagents with no setting to turn that off, and its sandbox runs commands outside `bash-policy.py`.

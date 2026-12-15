@@ -109,6 +109,7 @@ NOTE_NEW_ISSUE = re.compile(r"^new\s+issue\s*:\s*(.+)$", re.I)  # a row and GitH
 # reviewers are subagents with hyphenated names (code-reviewer, privacy-auditor), so "checks: PASS" is not one
 # The verdict words the reviewer agent files define. BLOCK and CHANGES NEEDED count as blocking (v_changes).
 REVIEW_VERDICTS = ("PASS", "BLOCK", "APPROVED", "CHANGES NEEDED", "NEEDS FILIPE", "NEEDS INPUT")
+BLOCKING_VERDICTS = ("BLOCK", "CHANGES NEEDED")  # the rounds v_changes counts as review_blocks
 # Words a reviewer has used instead (aconta #15: "ACCEPT WITH NOTES"), recorded as the defined word they mean.
 REVIEW_DRIFT = {"APPROVED WITH NOTES": "APPROVED", "ACCEPT WITH NOTES": "APPROVED", "ACCEPT": "APPROVED",
                 "REJECTED": "CHANGES NEEDED", "REJECT": "CHANGES NEEDED", "FAIL": "BLOCK"}
@@ -3336,49 +3337,6 @@ def record_session(con, cid: int) -> None:
         update_change(con, cid, sessions=json.dumps([*sessions, sid]))
 
 
-COMPACT_AT = 150_000  # issue-cycle's compaction points suggest /compact only above this context size
-
-
-def parse_tokens(text: str) -> int | None:
-    """'150k', '1.5M' or '150000' -> tokens; None when it is not a positive count."""
-    m = re.fullmatch(r"\s*(\d{1,9}(?:\.\d{1,6})?)\s*([kKmM]?)\s*", text or "")
-    if not m:
-        return None
-    n = int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2).lower()])
-    return n if n > 0 else None
-
-
-def session_context(sid: str) -> int | None:
-    """The main thread's context size at its latest model call: what that call read (fresh, cached and
-    newly cached input) plus what it wrote. Read from the session's own transcript; None when it is missing."""
-    if not UUID_RE.fullmatch(sid or ""):
-        return None
-    files = sorted(transcripts_root().glob(f"*/{sid}.jsonl"), key=lambda p: p.stat().st_mtime)
-    if not files:
-        return None
-    calls: dict = {}
-    read_transcript(files[-1], calls, subagent=False)
-    sizes = [sum(c[col] for col in TOKEN_COLUMNS) for c in calls.values()]
-    sizes = [n for n in sizes if n]  # a synthetic entry (an API error) has no usage
-    return sizes[-1] if sizes else None
-
-
-def cmd_context(args) -> None:
-    source, raw = (("--threshold", args.threshold) if args.threshold else
-                   ("$CHANGE_LEDGER_COMPACT_AT", os.environ.get("CHANGE_LEDGER_COMPACT_AT") or ""))
-    threshold = parse_tokens(raw) if raw else COMPACT_AT
-    if threshold is None:
-        die(f"{source}: not a token count: {raw!r} (use e.g. 150k)")
-    sid = (args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
-    size = session_context(sid)
-    if size is None:
-        print(f"context unknown (no transcript for session {sid or '-'}): do not suggest /compact")
-    elif size > threshold:
-        print(f"context {fmt_tokens(size)}, over the {fmt_tokens(threshold)} threshold: suggest /compact")
-    else:
-        print(f"context {fmt_tokens(size)}, under the {fmt_tokens(threshold)} threshold: do not suggest /compact")
-
-
 def fmt_tokens(n: int | None) -> str:
     if n is None:
         return "–"
@@ -3930,6 +3888,14 @@ def record_notes(con, row, notes: list[str]) -> None:
     already recorded keeps its time and a lesson keeps its number; an emptied section changes nothing.
     """
     events, lessons, unknown = parse_notes(notes)
+    blocked = any(e["kind"] == "review" and e.get("verdict") in BLOCKING_VERDICTS for e in events)
+    if lessons and not blocked:  # a lesson explains a blocking review round; without one there is nothing to learn
+        warn(f"{plural(len(lessons), 'lesson')} not recorded: a lesson line belongs only in a PR with a "
+             f"{' or '.join(BLOCKING_VERDICTS)} review round")
+        lessons = []
+    elif len(lessons) > 1:
+        warn(f"only the first lesson recorded: one lesson per PR ({len(lessons) - 1} more listed)")
+        lessons = lessons[:1]
     for item in unknown:
         hint = f"; a reviewer verdict is one of {', '.join(REVIEW_VERDICTS)}" if NOTE_REVIEWER.match(item) else ""
         warn(f"not a known line under \"{NOTES_HEADING}\" (formats in issue-cycle{hint}): {short(item, 90)}")
@@ -4061,11 +4027,11 @@ def cmd_finish(args) -> None:
     notes = md_section(text, NOTES_HEADING) if text else None
     updates, rating_changes, took_over = field_updates(con, row, args)
     if "summary" not in updates and not row["summary"] and text:
-        summary = first_paragraph(md_section(text, "Summary") or [])
+        summary = first_paragraph(md_section(text, "What changed") or md_section(text, "Summary") or [])
         if summary:
             updates["summary"] = summary
         else:
-            warn(f"{origin} has no \"## Summary\" paragraph: no summary recorded; add one, or pass --summary")
+            warn(f"{origin} has no \"## What changed\" paragraph: no summary recorded; add one, or pass --summary")
     apply_updates(con, row, updates, rating_changes, took_over, args.rating_note)
     record_session(con, row["id"])
     if notes is not None:
@@ -4626,15 +4592,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--new", action="store_true", help="start a second change even if one is open for this work")
     p.add_argument("--no-sync", action="store_true", help="do not refresh this project's PRs first")
 
-    p = add("context", cmd_context, "the running session's context size from its transcript, and whether "
-            "issue-cycle's compaction point should suggest /compact (above the threshold)")
-    p.add_argument("--threshold", help=f"token count, e.g. 150k (default: $CHANGE_LEDGER_COMPACT_AT or {COMPACT_AT // 1000}k)")
-    p.add_argument("--session", help="Claude Code session id (default: $CLAUDE_CODE_SESSION_ID)")
-
     p = add("finish", cmd_finish, "when the PR opens (and after each feedback round): record the PR text's "
             "questions, plan answers, reviews and feedback, the summary and the seen rating; show CI and conflicts")
     p.add_argument("--body", help="the PR text file (default: the one `start` created for this change)")
-    p.add_argument("--summary", help="one or two sentences (default: the first paragraph of the PR text's Summary)")
+    p.add_argument("--summary", help="one or two sentences (default: the first paragraph of the PR text's What changed, or Summary)")
     p.add_argument("--risk", help="expected risk, when the roadmap has none or the plan raised it")
     p.add_argument("--size", help="expected size, when the roadmap has none or the plan raised it")
     p.add_argument("--seen-risk", help="seen risk")

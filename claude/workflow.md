@@ -74,10 +74,10 @@ Every issue carries two ratings. Size is how much work it is; Risk is how costly
 
 Every change (a PR, or work meant to become one) has a row in the change ledger: a one-line summary, its Expected/Seen Risk and Size, and what it cost before the merge. It is read after the work is done, to raise the share of PRs that merge without rework and to cut the stops that need Filipe. The data is a SQLite file in WSL (`~/.local/share/change-ledger/ledger.db`), outside every repo; it is never committed or uploaded. The command is `change-ledger`, run inside the repo's checkout; `change-ledger <command> --help` lists the flags. A Windows-side session runs it as `wsl.exe -d Ubuntu --exec bash -lc 'cd ~/<repo> && change-ledger …'`.
 
-- An issue writes to it twice, as `issue-cycle` describes: `change-ledger start` when the work begins and `change-ledger finish` when the PR opens. In between, the agent lists each question to Filipe (with its reason), plan answer, review round, feedback round and lesson under "Questions and decisions" in the PR text, and `finish` records them. GitHub facts (PR, lines, CI, conflicts, merge time) come from `change-ledger sync`: never type them in.
+- An issue writes to it twice, as `issue-cycle` describes: `change-ledger start` when the work begins and `change-ledger finish` when the PR opens. In between, the agent lists each question to Filipe (with its reason), plan answer, review round and feedback round under "Questions and decisions" in the PR text, plus at most one lesson when a review round blocked, and `finish` records them. The PR text opens with a short part for Filipe and folds that record below it (`issue-cycle`, "5. Deliver"). GitHub facts (PR, lines, CI, conflicts, merge time) come from `change-ledger sync`: never type them in.
 - Never spend a turn on a ledger command or a "Questions and decisions" line alone. Run it in the same shell command as work you are already doing, such as `gh pr create … && change-ledger finish …`, or in the same message as your next tool call. Each extra turn re-reads the whole conversation, about 125k tokens in a typical issue thread.
 - `sync` (and so `start` and `finish`) also copies each change's token totals from Claude Code's local transcripts before `cleanupPeriodDays` deletes them; `show` and `stats` report them. Counts only, never transcript text, and nothing leaves the machine.
-- Applying a lesson is a separate change that Filipe approves. Then run `change-ledger lesson --applied <N> --in <repo#PR>`.
+- A scheduled agent-config task every 15 days lists the open lessons (`change-ledger lesson --list`) for Filipe to apply or drop. Applying a lesson is a separate change that Filipe approves. Then run `change-ledger lesson --applied <N> --in <repo#PR>`.
 
 ## Framework
 
@@ -176,12 +176,6 @@ Actions runs in private repos spend the account's included minutes (GitHub Pro: 
 - **Dependency audits** run when a lockfile or dependency manifest changes, plus a weekly `schedule` and `workflow_dispatch`, not on every PR and push. They are not a required check, so their workflow may use `paths:` (example in the template).
 - **Self-hosted runners** are for private repos only. Each runner is ephemeral (one job, then gone), never runs fork PRs, and is isolated from production: no production network, hosts or credentials. aconta's ACO-257 is the reference setup.
 
-## Context size
+## Code search
 
-Every model call re-reads the whole conversation, so the cost of a thread grows with the number of calls and the size of what each one adds.
-
-- **Fewer calls.** Send independent reads, edits and checks together in one message. Use `Write` for a new file or one whose larger part changes, not a run of `Edit` calls. Chain the checks in one Bash call (`make -k lint test 2>&1 | tail -n 60`). No Bash call that only changes into the directory you are already in.
-- **Small output.** Read errors and logs through `tail -n <N>` or a `grep -n -m <N>` for the error, never `head`, which cuts off the failure at the end. Read a file with `Read` offset and limit, or a narrow `sed -n` range found by a grep for line numbers, not whole. Use `grep -m` or `-l` on broad searches.
-- **Search.** Use Grep and Read, and the Explore subagent only for a broad "where is X" search across the repo, not for files you are about to edit (you would read them twice). No code index or context tool is installed; the README's "Code index and context tools" section says why. Do not propose one again without new evidence.
-- **Images.** Never `Read` a screenshot to check something a value or text can answer. Browser proof runs in a subagent that returns text and file paths (`browser-proof`).
-- **Compaction** happens only at `issue-cycle`'s "Compaction points", where the state is on disk.
+Use Grep and Read, and the Explore subagent only for a broad "where is X" search across the repo, not for files you are about to edit. No code index or context tool is installed; the README's "Code index and context tools" section says why. Do not propose one again without new evidence.
