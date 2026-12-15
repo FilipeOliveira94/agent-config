@@ -11,7 +11,10 @@ What changes and why, in a few lines. What is out of scope.
 - [ ] <observable result a person can check>
 - [ ] <…>
 
-<!-- Or, until the issue is planned: "To be written when the issue is planned". The plan writes it (issue-cycle step 1). -->
+<!-- Name the screen and the list rows it changes, the model fields it relies on (checked in the model),
+     the edge cases (address families, a repeat view) and where a check runs. A criterion measurable only
+     after later PRs merge is its own issue. A bug names the screen, the record and the steps to reproduce it.
+     Or, until the issue is planned: "To be written when the issue is planned". The plan writes it (issue-cycle step 1). -->
 
 ## Notes
 

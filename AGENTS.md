@@ -14,3 +14,4 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Skip review:** none. Changes under `skills/` and `claude/` change how agents work, so they get `code-reviewer` like code, not the docs-only skip. README.md, AGENTS.md and LICENSE are docs.
 - **Model exceptions:** none
 - **Actions minutes:** public (free)
+- **Guards:** a change to a `bash-policy.py` allow or deny regex adds `--test` cases for bypass forms (substitution, heredoc to a shell, line continuation, quoted tokens, a newline, a non-ASCII space or digit inside the command). After a PASS on a guard, the reviewer's remaining warnings go to Filipe or a follow-up issue, not into another matcher change.

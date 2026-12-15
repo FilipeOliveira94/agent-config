@@ -57,8 +57,9 @@ Answer, one line each in the plan, every item that applies; leave the others out
 - Failure paths: the test asserts that the path fired (rows read, retry logged, process killed), not only that the run ended.
 - Secrets: where a new secret lives and whether startup refuses without it.
 - Access and exposure: who reaches the service from where, and which test hooks or debug switches must stay local-only.
-- Questions for Filipe: a product trade-off or a rule he holds (what users hear or see, when something ships) is a plan question, not a note. Each question names the concrete case it decides. New art (icons, figures) is shown rendered with the plan.
-- Size: count the units (screens, routes, migrations, tables, triggers) and the test fixtures each acceptance item needs, and estimate the hand-written lines from them. A Hi issue heavy on DB tests or privacy tests (a positive control per check) is rated Lg at planning. Then check `git diff --numstat` in the same command as the first full test run, and raise the rating if the change is past its size.
+- Questions for Filipe: a product trade-off or a rule he holds (what users hear or see, when something ships) is a plan question, not a note. Each question names the concrete case it decides, says first what the user would see, and gives what each option gains and costs. Never ask what the issue or a decision record already settles. New art (icons, figures) is shown rendered with the plan.
+- Premises: each fact the plan rests on (a key's grain, an ordering field, lineage, a host value, a sandbox default) is checked against the model, live data, the docs or a throwaway run before approval, not assumed.
+- Size: count the units (screens, routes, migrations, tables, triggers) and the test fixtures each acceptance item needs, and estimate the hand-written lines from them: a form with its edit, remove and drill-down flows at ~200 lines each, a migration's SQL, a live-evidence script, and Hi tests at about the code's size. A Hi issue heavy on DB tests or privacy tests (a positive control per check) is rated Lg at planning. Then check `git diff --numstat` in the same command as the first full test run, and raise the rating if the change is past its size.
 
 When the roadmap has no rating, the plan gives one, and `finish` records it with `--risk` and `--size`. A rating raised along the way also gets `--rating-note "<why>"`.
 
@@ -68,7 +69,7 @@ The roadmap rules depend on the project's framework, which `start` prints ("Fram
   - The phase's last open issue: before the PR, record its seen rating with `change-ledger set --seen-risk <…> --seen-size <…>`, then run `change-ledger roadmap --write` and set the Status of the phase's issues; the plan says so.
   - Any other issue: the PR leaves the roadmap alone, unless Filipe changes the issue's scope in feedback; then update its row in the same commit.
   - A project whose "Agent workflow" block has `**Roadmap rows:** per issue`: every issue PR also sets its own row's Status, and nothing else in the roadmap; the phase-end PR sets Status only on rows that lack it.
-- **`epics`** (`claude/frameworks/epics.md`): the same rules at milestone start and end. The scope and acceptance are in the GitHub issue body, not the roadmap. When the body's Acceptance is `To be written when the issue is planned` (`start` says so), the plan writes the acceptance; on approval, put it in the issue body with `gh issue edit <N> --body-file <file>` in the same command as the first implementation step. `start` prints `Milestone start` or `Milestone end` when this issue is one; at milestone end the plan also covers the release notes and the milestone-close checklist (`change-ledger milestone` prints both). A rating the plan raises also updates the issue's `risk:` or `size:` label.
+- **`epics`** (`claude/frameworks/epics.md`): the same rules at milestone start and end. The scope and acceptance are in the GitHub issue body, not the roadmap. When the body's Acceptance is `To be written when the issue is planned` (`start` says so), the plan writes the acceptance; on approval, put it in the issue body with `test -s <file> && gh issue edit <N> --body-file <file>` in the same command as the first implementation step. `start` prints `Milestone start` or `Milestone end` when this issue is one; at milestone end the plan also covers the release notes and the milestone-close checklist (`change-ledger milestone` prints both). A rating the plan raises also updates the issue's `risk:` or `size:` label.
 - **`none`**: no roadmap rules; the plan and the PR state the rating.
 
 When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. An answer in his own words is restated there as concrete behaviour (a sketch for UI) before it is mapped to an option; stop to confirm only when two readings lead to different behaviour. On a thread running Fable, ask with the plan whether to implement on Fable or switch to Opus 5.5 ("Model policy" in `workflow.md`).
@@ -105,7 +106,7 @@ A bug or issue found along the way that is not this issue's acceptance: record i
 
 ## 4. Review (profile `reviewed`)
 
-With the branch ready and the checks run:
+With the branch ready, merge `origin/main`, then run lint and the full local CI (not only the touched suites) and read their exit status, not a grep of their output. Start the reviewers after that run ends, never during it: two test runs on one worktree stack break each other.
 
 - `code-reviewer` on every code or config change, with the base branch and the goal of the change. A docs-only or text-only change skips this gate.
 - The extra reviewers that the "Agent workflow" section lists, when their trigger matches. They live in the project's `.claude/agents/`.
@@ -140,7 +141,7 @@ Above everything, the issue links:
 
 Once the title and body are written, run the `plain-voice` skill (engineering register) over them.
 
-Open the PR and finish the ledger in one command: `gh pr create --title "<title>" --body-file <PR text file> && change-ledger finish --seen-risk <Lo|Med|Hi> --seen-size <Sm|Md|Lg>`.
+Open the PR and finish the ledger in one command, after a `git fetch origin` (if `origin/main` moved, merge it and run the checks again): `gh pr create --title "<title>" --body-file <PR text file> && change-ledger finish --seen-risk <Lo|Med|Hi> --seen-size <Sm|Md|Lg>`.
 - Add `--risk` and `--size` when the roadmap has no rating or the plan changed it (with `--rating-note`). Add `--merge-after <repo#N>` when another PR must merge first, and `--owner-actions "<what Filipe does at merge>"` when the merge needs a step from him (run `install.sh`, a migration, a setting).
 - A stacked PR: before you ask Filipe to merge it, confirm its base is `main` (`gh pr view <N> --json baseRefName`).
 - Read the PR line `finish` prints, and its `not ready to merge` line when there is one. Never ask Filipe to merge while a check is red, cancelled, timed out or still running, or the PR conflicts with `main`: fix it or wait, then run `finish` again. Right after the PR opens GitHub may not list the checks yet, so run `finish` again before the handoff, which lists each check with its state.
