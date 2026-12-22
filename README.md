@@ -8,14 +8,14 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | --- | --- | --- |
 | `skills/<name>/` | Skills shared by Claude Code and Codex | Linked into `~/.claude/skills/`. Codex reads `~/.agents/skills/` directly |
 | `claude/workflow.md` | Dev workflow: language, roles, Size and Risk rating, review gates, model policy and escalation | Imported by `~/.claude/CLAUDE.md`, so every Claude Code session loads it |
-| `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet 5.5) | Linked into `~/.claude/agents/` |
+| `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet) | Linked into `~/.claude/agents/` |
 | `claude/hooks/bash-policy.py` | The PreToolUse hook on every Bash call: denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
 | `claude/frameworks/` | Project-management frameworks a project opts into with `**Framework:**`: `epics.md` (and `epics-migration.md`, the migration contract) and `phases.md`; `none` has no file ("Framework" in `workflow.md`) | Read in place from `~/.agents/claude/frameworks/` |
 | `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Copied by hand into a new project |
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
 | `claude/templates/pr-text.yml` | The PR-text check of the epics framework: a PR names its issue and its epic ("PRs and links" in `claude/frameworks/epics.md`); reads the prefix from `AGENTS.md` | Copied unchanged to `.github/workflows/pr-text.yml` |
 | `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs, the job shape that keeps billed minutes down, and the `ci` aggregate required check ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
-| `claude/settings.fragment.json` | Default model and effort (Opus 5.5 at medium), Opus as the fallback model, Fable at high effort when chosen | Merged into `~/.claude/settings.json` |
+| `claude/settings.fragment.json` | Default model and effort (Opus at medium), Opus as the fallback model | Merged into `~/.claude/settings.json` |
 | `tools/skill-export/` | `export_claude_ai.py`, which builds the claude.ai copy of a skill ("Skills in the Claude app") | Run by hand, not linked |
 | `tools/change-ledger/` | `change-ledger`, the local database of changes per project: command, HTML report template, tests | Linked as `~/.local/bin/change-ledger` |
 
@@ -112,7 +112,7 @@ What a change records:
 | Questions by reason | `finish`, from the PR text | Why work stopped for Filipe: decision, context, access, correction, blocked |
 | Plan rounds and rejections, review rounds and blocks | `finish`, from the PR text | Where rework came from before the PR |
 | Merge after, owner actions | `finish` | Merge order and the step Filipe takes at merge, shown in `brief` |
-| Model, effort, T3 thread, profile | `start`, from the session | The model policy in practice (Fable on at most 10% of issues), effort against outcome, the thread to reopen |
+| Model, effort, T3 thread, profile | `start`, from the session | The model policy in practice, effort against outcome, the thread to reopen |
 | Tokens | Sync, from Claude Code's transcripts under `~/.claude/projects` (subagent transcripts included) | Fresh input, output, cache reads and writes, calls, largest context, subagent share and models per change. A session matches a change by the session id `start` and `finish` record, then by the T3 thread (read-only from T3's state database), then by a feature branch it ran on; sessions that match nothing count as the project's unattributed total. A call written as several entries counts once. Totals stay after Claude Code deletes the transcripts (`cleanupPeriodDays`) |
 | Opened, merged, time to merge | Sync | How long PRs wait. Opened is when the PR was up for review: for a draft, when it was marked ready |
 | Lessons | One `lesson for …` line per PR, through `finish`, kept only when a review round blocked | What would have prevented the blocking round, where the fix belongs, and the PR that applied it; reviewed every 15 days |
@@ -147,8 +147,8 @@ Each project declares its workflow in the "Agent workflow" section of its `AGENT
 
 | Profile | Projects | What runs |
 | --- | --- | --- |
-| reviewed | open-data-platform, aconta, pedsletter, plantao, agent-config | Opus 5.5 dev; `code-reviewer` before each code PR; `po-reviewer` on every issue rated above Sm + Lo |
-| solo | dra-victoria-laufer, dra-victoria-laufer-assets, filipeoliveira-hub, filipeoliveira-hub-assets | Opus 5.5 for everything, no reviewers |
+| reviewed | open-data-platform, aconta, pedsletter, plantao, agent-config | Opus dev; `code-reviewer` before each code PR; `po-reviewer` on every issue rated above Sm + Lo |
+| solo | dra-victoria-laufer, dra-victoria-laufer-assets, filipeoliveira-hub, filipeoliveira-hub-assets | Opus for everything, no reviewers |
 
 A new project repo needs GitHub's "Automatically delete head branches" on, so merged branches go away without anyone deleting them: `gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`.
 

@@ -14,10 +14,10 @@ Filipe's main development flow, in force since 2026-11-24. Every Claude Code ses
 
 | Role | Who | Does |
 | --- | --- | --- |
-| Owner | Filipe | Picks the issue, approves plans, reviews the PR and merges it (in batch mode, the coordinator approves Lo and Med plans and merges green Lo and Med PRs; see "Batch mode" below). GitHub then deletes the merged head branch (see below). Confirms any switch to Fable. |
-| Dev | Claude Opus 5.5 in T3 Code, one thread per issue | Rates and plans the issue, implements on a new branch from an up-to-date `main`, runs the checks and the review gates, commits, pushes the branch and opens the PR. |
-| PO reviewer | `po-reviewer` subagent (Sonnet 5.5) | Checks plans and finished branches against the issue's acceptance criteria, scope and rating. |
-| Code reviewer | `code-reviewer` subagent (Sonnet 5.5) | Checks the finished branch for bugs, security issues and regressions. |
+| Owner | Filipe | Picks the issue, approves plans, reviews the PR and merges it (in batch mode, the coordinator approves Lo and Med plans and merges green Lo and Med PRs; see "Batch mode" below). GitHub then deletes the merged head branch (see below). Decides any switch of a thread's model or effort. |
+| Dev | Claude Opus in T3 Code, one thread per issue | Rates and plans the issue, implements on a new branch from an up-to-date `main`, runs the checks and the review gates, commits, pushes the branch and opens the PR. |
+| PO reviewer | `po-reviewer` subagent (Sonnet) | Checks plans and finished branches against the issue's acceptance criteria, scope and rating. |
+| Code reviewer | `code-reviewer` subagent (Sonnet) | Checks the finished branch for bugs, security issues and regressions. |
 
 No agent merges, deletes a branch, pushes `main` or deploys. The one exception is the batch-mode coordinator's merge ("Batch mode" below). Agents create and update GitHub issues only as the project's framework file describes ("Framework" below; under `epics`: issues, labels, milestones on Filipe's request, sub-issue parents, dependencies and comments; under `phases`: issue creation; under `none`: nothing is required), and never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed: an agent that adds a sub-issue to a closed epic reopens it. There are no PO or Reviewer bots, and no fallback to another provider.
 
@@ -67,7 +67,7 @@ Every issue carries two ratings. Size is how much work it is; Risk is how costly
 ## Profiles
 
 - **reviewed:** the review gates apply.
-- **solo:** no reviewer subagents. Opus 5.5 only; Fable only when Filipe asks for it.
+- **solo:** no reviewer subagents. Opus only.
 - **No "Agent workflow" section** (a new project): before the first task, ask Filipe for the profile, language, Hi-risk areas, extra reviewers and any model exceptions, and propose the block from `~/.agents/claude/templates/agent-workflow.md`. Do not start the task until the block is in `AGENTS.md`.
 
 ## Change ledger
@@ -97,28 +97,29 @@ Each project's "Agent workflow" block names the project-management framework tha
 
 - Global reviewers live in agent-config's `claude/agents/` and are linked into `~/.claude/agents/`.
 - A project's extra reviewers are subagent files in its own `.claude/agents/`, committed with the repo. The "Agent workflow" block names each one and when it runs. Every project uses the global `code-reviewer`; a project's own must-check items (aconta's hard-rule checklist, for example) go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item. Do not add a project copy of a global reviewer.
-- Review the finished branch, not each edit. A code commit made for Filipe's feedback after the PR opened gets one `code-reviewer` round before its push. Fix every critical issue and every NOT MET criterion, then run that reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort, switch to Fable or change the plan. Stop and report too when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), and ask for Fable by naming that trigger.
+- Review the finished branch, not each edit. A code commit made for Filipe's feedback after the PR opened gets one `code-reviewer` round before its push. Fix every critical issue and every NOT MET criterion, then run that reviewer again. If the same finding is still open after 2 rounds, stop and report to Filipe; he decides whether to raise the effort or change the plan. Stop and report too when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ). Both are "Opus is stuck" triggers ("Model policy" below).
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
 - Show `po-reviewer`'s verdict with the plan. Put each reviewer's final verdict in the PR description.
-- Reviewers always run on Sonnet 5.5. Never override their model with the Agent tool's `model` parameter.
+- Reviewers always run on Sonnet. A project's own reviewers say `model: sonnet` in their frontmatter, not a versioned ID. Never override their model with the Agent tool's `model` parameter.
 - Batch mode has fewer review rounds ("Batch mode" below).
 
 ## Model policy
 
+Current versions: **Opus** means Opus 5.6 (`claude-opus-5-6`) and **Sonnet** means Sonnet 5.6 (`claude-sonnet-5-6`), here and in every project.
+
 | Model | When | Who decides |
 | --- | --- | --- |
-| Opus 5.5, medium effort | Default for plans and implementation | Set when the thread starts |
-| Opus 5.5, high effort | Issues rated Hi risk or Lg size | Set when the thread starts, from the rating |
-| Fable 5.2, high effort | Opus is stuck: the same blocking finding after 2 fix rounds, `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev asks |
-| Sonnet 5.5 | Reviewer subagents | Fixed in their frontmatter |
+| Opus, medium effort | Default for plans and implementation | Set when the thread starts |
+| Opus, high effort | Issues rated Hi risk or Lg size | Set when the thread starts, from the rating |
+| Opus, one effort step up (medium to high, high to `xhigh`) | Opus is stuck: the same blocking finding after 2 fix rounds, `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ), Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev stops and names the trigger; he may change the plan instead |
+| Sonnet | Reviewer subagents | Fixed in their frontmatter |
 
-- The dev never switches its model or effort by itself. Every switch makes the next request re-read the whole conversation without the prompt cache, and the dev cannot tell in advance whether a cheaper setting would win that back. When a switch looks useful (the rating rose to Hi or Lg on a medium thread, or a Fable trigger fired), the dev says so. A switch happens only when Filipe decides it; the dev may then carry it out.
-- Filipe may set an effort above the rating's (high or max) by hand, for example to spend end-of-week credits. That is allowed, not drift, and the dev does not flag it.
-- Ask for Fable by naming the trigger. Never start a Fable thread or subagent without Filipe's yes. Size or importance alone is not a trigger. Aim for Fable on at most 10% of issues.
-- On Filipe's yes, switch the thread to Fable 5.2 at high effort and end the turn; the next turn runs on Fable. In a T3 thread, load `mcp__t3-code__t3_thread_configure` with ToolSearch and call it with no `threadId` and `modelSelection: {instanceId: "claudeAgent", model: "claude-fable-5-2", options: [{id: "effort", value: "high"}]}`. Outside T3, ask Filipe to run `/model`.
-- When a thread on Fable presents a plan, ask with it: implement on Fable, or switch to Opus 5.5 for the implementation? Filipe decides when he approves the plan. On "Opus", switch the thread the same way with `model: "claude-opus-5-5"` and the issue's effort, and end the turn.
-- Otherwise the thread stays on Fable until it ends. If Fable's usage limit is reached, the thread moves to Opus 5.5 high; if the thread stopped on the limit, Filipe switches it.
-- Follow any model exceptions in the project's "Agent workflow" block. In batch mode, one may run Lo batches on Sonnet 5.5 ("Batch mode" below).
+- Model versions are named only in agent-config. A project's files say "Opus" or "Sonnet", so a new version needs no change there. The exception is a model the project's product or evals call: that is the project's own config. In agent-config, a new version changes the line above, the IDs in "T3 threads", the reviewers' frontmatter, `claude/settings.fragment.json` and the ID examples in `change-ledger`'s help; then `~/.claude/settings.json` by hand, since `install.sh` never overwrites a value.
+- Fable is paused (Filipe, 2026-12-22): Opus 5.6 beats it on coding tasks. Do not use or propose it, even where a project's `Model exceptions` line allows it. Filipe ends the pause by changing this file.
+- The dev never switches its model or effort by itself. Every switch makes the next request re-read the whole conversation without the prompt cache, and the dev cannot tell in advance whether a cheaper setting would win that back. When a switch looks useful (the rating rose to Hi or Lg on a medium thread, or an "Opus is stuck" trigger fired), the dev says so. A switch happens only when Filipe decides it; the dev may then carry it out.
+- Filipe may set an effort above the rating's (high, `xhigh` or max) by hand, for example to spend end-of-week credits. That is allowed, not drift, and the dev does not flag it.
+- On Filipe's yes to a higher effort, switch the thread and end the turn; the next turn runs on it. In a T3 thread, load `mcp__t3-code__t3_thread_configure` with ToolSearch and call it with no `threadId` and `modelSelection: {instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{id: "effort", value: "<the effort he chose>"}]}`. Outside T3, ask Filipe to run `/effort`.
+- Follow any other model exceptions in the project's "Agent workflow" block. In batch mode, one may run Lo batches on Sonnet ("Batch mode" below).
 
 ## T3 threads
 
@@ -126,9 +127,9 @@ Each project's "Agent workflow" block names the project-management framework tha
 - Every issue thread works in its own git worktree, on its own branch, never in a project's main checkout. Two threads in one checkout commit into each other's branches. The one exception is the batch-mode coordinator, which edits nothing ("Batch mode" below). Start the thread in a worktree (the `--worktree` flag below, or "New worktree" in the T3 thread settings). A thread that finds itself in a main checkout moves itself into a worktree before its first edit (`issue-cycle`, step 2).
 - Never switch the branch of a checkout you did not create. `~/.agents` is the live copy that `install.sh` links into `~/.claude`, so it always stays on `main`; agent-config work happens in a worktree like any other repo's.
 - Parallel threads in one repo must not share a dev database, a fixed port or another stateful resource either. The project's "Shared resources" line says how each worktree keeps its own.
-- Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-5 --worktree origin/main --branch <type>/<slug> -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
-- The `t3` CLI has no effort flag: a new thread takes the project's default model and effort in T3 (Opus 5.5, medium). Start a Hi or Lg thread with the T3 MCP tool `mcp__t3-code__t3_thread_launch` (load it with ToolSearch) and `modelSelection: {instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{id: "effort", value: "high"}]}`, or pick high effort in the thread settings when starting it.
-- The prompt names the issue and its rating when the roadmap has one, and says to follow the repo's `AGENTS.md` and the `issue-cycle` skill. Before handing out an issue, check its scope against merged PRs (`gh pr list --state merged --search "<ID or keywords>"`).
+- Start one from WSL: `t3 thread start --title '<title>' --provider claudeAgent --model claude-opus-5-6 --worktree origin/main --branch <type>/<slug> -- <project> "$(cat prompt.md)"`. Pass the prompt as an argument, not on stdin. `t3 project list` finds the project; `t3 thread show <id>` reads the result.
+- The `t3` CLI has no effort flag: a new thread takes the project's default model and effort in T3 (Opus, medium). Start a Hi or Lg thread with the T3 MCP tool `mcp__t3-code__t3_thread_launch` (load it with ToolSearch) and `modelSelection: {instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{id: "effort", value: "high"}]}`, or pick high effort in the thread settings when starting it.
+- The prompt names the issue and its rating when the roadmap has one, and says to follow the repo's `AGENTS.md` and the `issue-cycle` skill. Check that rating against the project's "Hi risk here" line first: a change that touches anything on it is Hi, whatever the prompt's author estimated. Before handing out an issue, check its scope against merged PRs (`gh pr list --state merged --search "<ID or keywords>"`).
 
 ## Stacked PRs
 
@@ -154,7 +155,7 @@ A project runs batch mode while its "Agent workflow" block, on `origin/main` (or
 - **Reviews.** One `code-reviewer` round, one fix round, then a re-check of the fixes only. A finding that is not a bug, a security issue or a hard-rule break is listed in the PR as a follow-up, not fixed. A finding still open after the re-check goes to Filipe ("Reviewers"). `po-reviewer` runs only on Hi work, on the plan and the finished branch. For UI work, the `browser-proof` table is the acceptance evidence.
 - **Handoff.** The issue thread sends the coordinator one line: the PR, each check with its state, and each reviewer's verdict. The coordinator reads only that line.
 - **Merge.** The coordinator merges a PR only when it is Lo or Med risk and "Merge handoff" holds (every check green, no conflict, a stacked PR's base is `main`), with `gh pr merge <n> --merge` typed alone. It hands Hi PRs to Filipe. The `bash-policy.py` hook allows that command only from a main checkout on `main` whose `AGENTS.md` on `origin/main` has the line, and denies every other merge, including from a worktree, a subagent or another project, with any other flag, and through `gh api`. The hook cannot see a PR's risk: the Lo and Med limit is the coordinator's rule alone.
-- **Models.** A project's `Model exceptions` line may run Lo batches on Sonnet 5.5. Med batches run on Opus 5.5 medium, Hi or Lg ones on Opus 5.5 high ("Model policy").
+- **Models.** A project's `Model exceptions` line may run Lo batches on Sonnet. Med batches run on Opus medium, Hi or Lg ones on Opus high ("Model policy").
 - **Cost.** The target is about 15M tokens per PR. Every 5 merges, the coordinator runs `change-ledger stats --since <batch-mode start date>` and flags to Filipe each PR over 20M.
 - **End.** Batch mode ends when a merged PR removes the line and the project's main checkout fetches it; until that fetch, the hook still allows the coordinator's merge.
 

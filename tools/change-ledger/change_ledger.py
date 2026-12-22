@@ -252,7 +252,7 @@ CREATE TABLE IF NOT EXISTS changes (
   seen_size          TEXT CHECK (seen_size IN ('Sm','Md','Lg')),
   rating_note        TEXT,      -- why a rating was set or changed
   profile            TEXT,      -- project profile when the change started
-  model              TEXT,      -- dev model, e.g. claude-opus-5-5
+  model              TEXT,      -- dev model, e.g. claude-opus-5-6
   effort             TEXT,      -- dev effort, from CLAUDE_EFFORT when T3 sets it
   thread             TEXT,      -- T3 thread id, from T3CODE_THREAD_ID
   sessions           TEXT,      -- JSON list of Claude Code session ids, from CLAUDE_CODE_SESSION_ID
@@ -4604,7 +4604,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--risk", help="expected risk: Lo, Med or Hi")
     p.add_argument("--size", help="expected size: Sm, Md or Lg")
     p.add_argument("--rating-note", help="one line of reasoning for the rating")
-    p.add_argument("--model", help="the dev's model id, e.g. claude-opus-5-5")
+    p.add_argument("--model", help="the dev's model id, e.g. claude-opus-5-6")
     p.add_argument("--effort", help="the dev's effort (default: $CLAUDE_EFFORT)")
     p.add_argument("--thread", help="T3 thread id (default: $T3CODE_THREAD_ID)")
     p.add_argument("--project", help="project name, when not running inside its checkout")

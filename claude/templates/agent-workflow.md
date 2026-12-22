@@ -8,7 +8,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Extra reviewers:** (reviewed only) `<agent>` from `.claude/agents/`, when `<paths or topics>`; or "none"
 - **Skip review:** `<kinds of PR that skip all gates>`, or "none" (docs-only changes always skip `code-reviewer`)
 - **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless")
-- **Model exceptions:** for example "Fable allowed for P3 parser plans", or "none"
+- **Model exceptions:** for example "in batch mode, Lo work runs on Sonnet", or "none"; never a version number ("Model policy" in `workflow.md`)
 - **Framework:** `epics`, `phases` or `none` (no roadmap or GitHub-issue rules; the default when the line is missing); the rules are in `~/.agents/claude/frameworks/<name>.md`
 - **ID prefix:** (epics) 2–4 capital letters; new IDs are `<prefix>-<issue number>`, for example `PLT-57`
 - **Hi areas:** (epics) the `hi:<area>` slugs: the shared names `deploy`, `personal-data`, `legal`, `secrets` where they fit, always `agent-ci`, and the project's own, for example `medical-content, deploy, agent-ci`; "Hi risk here" describes each
