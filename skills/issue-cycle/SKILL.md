@@ -73,6 +73,7 @@ The roadmap rules depend on the project's framework, which `start` prints ("Fram
 - **`none`**: no roadmap rules; the plan and the PR state the rating.
 
 When the plan stops in a `reviewed` project, run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When the plan stops, it is what goes for approval: end the turn here. When Filipe replies, add `- plan approved: …` or `- plan rejected: …` to the PR text. An answer in his own words is restated there as concrete behaviour (a sketch for UI) before it is mapped to an option; stop to confirm only when two readings lead to different behaviour.
+
 ## 2. Implement
 
 Work in your own worktree ("T3 threads" in `workflow.md`). Before the first edit, and again when you resume an issue, check the checkout with `git rev-parse --path-format=absolute --git-dir --git-common-dir && git branch --show-current`:
