@@ -18,7 +18,7 @@ Filipe agrees what is Hi risk before any file is written.
 1. Read the project's brief and draft the Hi areas: what could go wrong, why nobody would notice, and which files it lives in. `agent-ci` and `secrets` are always there.
 2. Ask him up to five questions, each with a suggested answer: what is costly or impossible to undo; what could be wrong for weeks unnoticed; whose data, money, health or legal position it touches; what reaches real users or other repos on merge; what every release card should show him.
 3. Revise the list and show real examples of Hi, Med and Lo changes until they look right to him.
-4. Run `risk` and set `approved` and `code`. Only his yes sets them. An edited list has another code, and `new` and `publish` refuse it.
+4. Run `risk` and set `approved` and `code`. Only his yes sets them, and it covers `[batch]` too, which turns on level 3. An edited list has another code, and `new` and `publish` refuse it.
 
 A file no rule covers is Med. Labelling pull requests from `risk.yml` is not part of this tool.
 
@@ -26,7 +26,7 @@ A file no rule covers is Med. Labelling pull requests from `risk.yml` is not par
 
 - `new` writes only into an empty folder. A second run changes nothing.
 - `publish` writes nothing without `--yes`. A run that stops halfway can be repeated: it adds only what is missing.
-- Once the first commit is on `main`, a repeat only restores the protection of `main` and prints the drift report. It never touches later work.
+- Once the first commit is on `main`, a repeat does one thing: it protects `main` when a stopped run had not. It never changes a protection that exists, or any later work.
 - A repo it did not start, one with the other visibility, and a folder that differs from the answers are refused.
 - Files and issue text are scanned for secrets first, by `tools/check_repo.py`'s patterns and by `gitleaks` too when it is installed. A finding names the file and line, never the value.
 

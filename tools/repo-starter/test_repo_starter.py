@@ -149,9 +149,12 @@ class New(Base):
     def test_an_approval_does_not_cover_a_list_edited_later(self):
         a = answers()
         a["risk"]["areas"][1]["paths"] = ["nothing/*"]
-        for run in (lambda: rs.cmd_new(a, self.dir), rs.Publisher(a, self.dir, FakeGitHub(), True).run):
-            with self.assertRaisesRegex(rs.Stop, "changed after"):
-                run()
+        level_3 = answers()
+        level_3["batch"]["safe"] = "trust me"
+        for x in (a, level_3):
+            for run in (lambda: rs.cmd_new(x, self.dir), rs.Publisher(x, self.dir, FakeGitHub(), True).run):
+                with self.assertRaisesRegex(rs.Stop, "changed after"):
+                    run()
 
     def test_a_secret_in_a_file_or_an_issue_stops_it_and_is_not_printed(self):
         token = "ghp_" + "a1" * 18
@@ -177,6 +180,8 @@ class New(Base):
         off = rs.render(off)
         self.assertTrue(hook.batch_mode_line(on["AGENTS.md"]))
         self.assertIn("Plan stops:** none", on["AGENTS.md"])
+        self.assertRegex(on["AGENTS.md"], r"(?m)^- \*\*Batch mode, level 3 \(")
+        self.assertIn("## Hi evidence", on[".github/pull_request_template.md"])
         self.assertFalse(hook.batch_mode_line(off["AGENTS.md"]))
         self.assertNotIn("Plan stops", off["AGENTS.md"])
         self.assertNotIn("docs/batch-mode.md", off)
@@ -230,6 +235,13 @@ class Answers(unittest.TestCase):
         a = answers()
         a["risk"]["areas"][0]["paths"] = ["AGENTS.md"]
         self.refuses(a, "must be Hi")
+        a = answers()
+        a["issues"][0]["title"] = "Capture"
+        self.refuses(a, "share one title")
+        a = answers()
+        a["issues"][0]["acceptance"] = "Saved"
+        self.refuses(a, "acceptance, as a list")
+        self.refuses(answers(decisions=[{"text": "no date"}]), "needs date")
 
     def test_a_public_repo_gets_its_license(self):
         self.assertIn("MIT License", rs.render(answers(private=False, license="MIT"))["LICENSE"])
@@ -273,6 +285,13 @@ class Schedules(unittest.TestCase):
         files[".github/workflows/a.yml"] = text.format("@daily")
         self.assertIn("not a five-field cron", check.check_files(files)[0])
 
+    def test_a_schedule_it_cannot_read_is_reported(self):
+        for text in ('schedule: [{cron: "0 13 * * 1-5"}]', '    - {cron: "0 13 * * 1-5"}', '    - "cron": "0 13 * * 1-5"',
+                     "    - cron:\n        '0 13 * * 1-5'", "    - cron: 0 13 * * 1-5",
+                     "    - cron: '0 10 * * 1-5'\n      timezone: 'America/Sao_Paulo'"):
+            self.assertTrue(check.bad_schedules("w.yml", text), text)
+        self.assertEqual(check.bad_schedules("w.yml", "# cron: weekly\non:\n  schedule:\n    - cron: '0 13 * * 6' # Sat"), [])
+
 
 class Publish(Base):
     def setUp(self):
@@ -305,8 +324,11 @@ class Publish(Base):
         self.assertIn("Nothing was written", preview)
         done = self.run_it()
         for line in preview.splitlines():
-            if line.startswith("  would create ") or line.startswith("  would open "):
+            if line.startswith("  would ") and "title it" not in line:
                 self.assertIn("  " + line.removeprefix("  would "), done)
+        count = lambda text: re.search(r"^(\d+) changes", text, re.M)[1]
+        self.assertEqual(count(preview), count(done))
+        self.assertIn("at every risk): ON", preview)
 
     def test_the_client_refuses_a_write_without_yes(self):
         with self.assertRaisesRegex(RuntimeError, "without --yes"):
@@ -342,9 +364,12 @@ class Publish(Base):
                 self.gh.fail_after = None
                 self.assertIn("zero drift", self.run_it())
                 self.assertEqual((self.gh.issues, self.pushed), (want, 1))
+                self.assertIsNotNone(self.gh.protection)
 
     def test_later_work_is_never_touched_by_a_rerun(self):
         self.run_it()
+        self.gh.protection = {"required_status_checks": {"strict": False, "contexts": ["e2e"]}, "reviews": 1}
+        self.gh.info["delete_branch_on_merge"] = False
         self.gh.issues[2]["title"] = "FLD-3: Renamed since"
         self.gh.labels.append({"name": "bug"})
         writes = list(self.gh.writes)

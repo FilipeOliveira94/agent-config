@@ -26,7 +26,7 @@ SECRETS = {
     "assigned secret": re.compile(
         r"(?i)\b[\w-]*(?:password|passwd|secret|token|api[_-]?key)\b[\"']?\s*[:=]\s*[\"'][^\"'\s$<{]{12,}[\"']"),
 }
-CRON = re.compile(r"^\s*(?:-\s*)?cron:\s*[\"']?([^\"'#\n]+)")
+CRON = re.compile(r"\s*- cron: (['\"])([^'\"]+)\1\s*(?:#.*)?")  # the one form this file can read
 CLOSED_UTC = range(12, 21)  # 9:00-18:00 in Sao Paulo (UTC-3, no daylight saving time)
 DAYS = {name: n for n, name in enumerate(("sun", "mon", "tue", "wed", "thu", "fri", "sat"))}
 
@@ -127,11 +127,17 @@ def in_working_hours(cron: str) -> bool:
 def bad_schedules(name: str, text: str) -> list[str]:
     out = []
     for n, line in enumerate(text.splitlines(), 1):
-        m = CRON.match(line)
+        code = re.sub(r"(^|\s)#.*", "", line)
+        if re.search(r"\btimezone\b", code):
+            out.append(f"{name}:{n}: write the schedule in UTC, without timezone")
+        if not re.search(r"\b(cron|schedule)\b[\"']?\s*:", code) or re.fullmatch(r"\s*schedule:\s*", code):
+            continue
+        m = CRON.fullmatch(line)
         if not m:
+            out.append(f"{name}:{n}: write each schedule on its own line, as `- cron: '17 13 * * 6'`")
             continue
         try:
-            if in_working_hours(m.group(1).strip()):
+            if in_working_hours(m.group(2).strip()):
                 out.append(f"{name}:{n}: a scheduled job can start in working hours (Mon-Fri 9:00-18:00 Sao Paulo)")
         except ValueError as err:
             out.append(f"{name}:{n}: {err}")

@@ -11,7 +11,7 @@ principles = ["A sighting is never lost: it is saved on the device first."]
 # `repo_starter.py risk <file>` prints the list and the code. Set both once Filipe agrees; the code
 # changes with the list, so an old approval never covers a new list.
 approved = "2026-12-24"
-code = "c5ba5724"
+code = "31e76018"
 
 [[risk.areas]]
 slug = "agent-ci"

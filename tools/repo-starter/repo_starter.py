@@ -40,9 +40,21 @@ GITHUB_DEFAULT_LABELS = ("bug", "documentation", "duplicate", "enhancement", "go
                          "invalid", "question", "wontfix")
 REQUIRED_CHECKS = ("ci", "pr-text")
 ALWAYS_HI = ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".github/risk.yml", ".github/workflows/ci.yml",
+             ".github/workflows/pr-text.yml", ".claude/hooks/x.py", ".claude/agents/x.md",
              "docs/batch-mode.md", "tools/check_repo.py")
 KEYS = {"name", "owner", "prefix", "title", "about", "private", "language", "license", "principles", "decisions",
         "risk", "batch", "epics", "milestones", "issues"}
+HI_EVIDENCE = """## Hi evidence
+
+<!-- Hi risk only; delete the section otherwise ("Level 3" in workflow.md). -->
+
+- Effect:
+- Rules at stake:
+- Verdicts:
+- Not verified:
+- Undo:
+
+"""
 FIRST_COMMIT = "chore: start {name} with repo-starter"
 ID_TITLE = re.compile(r"^[A-Z]{2,4}-\d+:\s*")
 
@@ -65,9 +77,43 @@ def read_answers(path: Path) -> dict:
 
 
 def risk_code(answers: dict) -> str:
-    """Changes with the agreed list, so an approval never covers a list edited after it."""
+    """Changes with the Hi list and with level 3, so an approval never covers an edit made after it."""
     risk = answers["risk"]
-    return hashlib.sha256(json.dumps([risk["areas"], risk.get("rules", [])], sort_keys=True).encode()).hexdigest()[:8]
+    agreed = [risk["areas"], risk.get("rules", []), answers.get("batch")]
+    return hashlib.sha256(json.dumps(agreed, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def texts(value) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(x, str) and x.strip() for x in value)
+
+
+def shape_problems(a: dict) -> list[str]:
+    """Wrong types, so that the checks after this one can rely on them."""
+    out = []
+    for name, entries, strings, lists in (
+            ("risk.areas", (a["risk"].get("areas")), ("slug", "covers"), ("paths",)),
+            ("risk.rules", (a["risk"].get("rules", [])), ("risk", "why"), ("paths",)),
+            ("epics", a["epics"], ("slug", "title", "definition"), ()),
+            ("milestones", a["milestones"], ("title", "value"), ()),
+            ("decisions", a.get("decisions", []), ("date", "text"), ()),
+            ("issues", a.get("issues", []), ("key", "epic", "milestone", "type", "risk", "size", "title", "scope"),
+             ("acceptance",))):
+        if not isinstance(entries, list) or not all(isinstance(x, dict) for x in entries):
+            out.append(f"{name} is a list of tables")
+            continue
+        for n, x in enumerate(entries, 1):
+            out += [f"{name} {n} needs {k}, as text" for k in strings if not texts([x.get(k)])]
+            out += [f"{name} {n} needs {k}, as a list of texts" for k in lists if not texts(x.get(k))]
+            out += [f"{name} {n}: {k} is a list of texts" for k in ("hi", "after") if x.get(k) and not texts(x[k])]
+            if isinstance(x.get("title"), str) and (x["title"] != x["title"].strip() or "\n" in x["title"]
+                                                    or ID_TITLE.match(x["title"])):
+                out.append(f"{name} {n}: a title is one line, with no ID and no spaces around it")
+    if a.get("principles") and not texts(a["principles"]):
+        out.append("principles is a list of texts")
+    batch = a.get("batch")
+    if batch is not None and not (isinstance(batch, dict) and texts([batch.get("safe"), batch.get("date")])):
+        out.append("batch needs a date, and `safe`: why a merge reaches nothing live")
+    return out
 
 
 def validate(a: dict) -> list[str]:
@@ -82,6 +128,7 @@ def validate(a: dict) -> list[str]:
     for key in ("epics", "milestones"):
         if not a.get(key):
             out.append(f"{key} is required")
+    out = out or shape_problems(a)
     if out:
         return out
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,60}", a["name"]):
@@ -100,8 +147,6 @@ def validate(a: dict) -> list[str]:
         slug = x.get("slug", "")
         if not ledger.SLUG.match(slug) or slug in ledger.HI_AREA_ALIASES:
             out.append(f"Hi area {slug!r}: use a kebab-case slug, and the shared name where one exists")
-        if not x.get("covers") or not x.get("paths"):
-            out.append(f"Hi area {slug!r} needs covers and paths")
     out += [f"Hi area {x} is required" for x in ("agent-ci", "secrets") if x not in areas]
     if not out:
         try:
@@ -112,8 +157,8 @@ def validate(a: dict) -> list[str]:
 
     epics = [e.get("slug") for e in a["epics"]]
     for e in a["epics"]:
-        if not ledger.SLUG.match(e.get("slug", "")) or not e.get("title") or not e.get("definition"):
-            out.append(f"epic {e.get('slug')!r} needs a kebab-case slug, a title and a definition")
+        if not ledger.SLUG.match(e["slug"]):
+            out.append(f"epic {e['slug']!r} needs a kebab-case slug")
     milestones = [m.get("title", "") for m in a["milestones"]]
     if len(milestones) > 3:
         out.append("at most 3 milestones are open")
@@ -121,14 +166,12 @@ def validate(a: dict) -> list[str]:
         if not ledger.MILESTONE_NAME.match(m.get("title", "")) or not m.get("value"):
             out.append(f"milestone {m.get('title')!r} needs a title like 'v0.1.0 Offline study' and a value")
     issues = a.get("issues", [])
-    keys, titles = [i.get("key") for i in issues], [i.get("title") for i in issues]
-    for label, items in (("epic", epics), ("milestone", milestones), ("issue key", keys), ("issue title", titles)):
+    keys, titles = [i["key"] for i in issues], [x["title"] for x in a["epics"] + issues]
+    for label, items in (("epic", epics), ("milestone", milestones), ("issue key", keys), ("title (epics and issues together)", titles)):
         if len(items) != len(set(items)):
             out.append(f"two entries share one {label}")
     for i in issues:
         who = f"issue {i.get('key') or i.get('title')!r}"
-        if not i.get("key") or not i.get("title") or not i.get("scope") or not i.get("acceptance"):
-            out.append(f"{who} needs a key, title, scope and acceptance")
         if i.get("epic") not in epics or i.get("milestone") not in milestones:
             out.append(f"{who} names an epic or milestone that is not listed")
         if i.get("type") not in ledger.TYPES or i.get("risk") not in ledger.RISKS or i.get("size") not in ledger.SIZES:
@@ -137,9 +180,6 @@ def validate(a: dict) -> list[str]:
             out.append(f"{who} names its Hi areas exactly when its risk is Hi")
         if set(i.get("after", [])) - set(keys) or i.get("key") in i.get("after", []):
             out.append(f"{who} comes after an issue that is not listed")
-    batch = a.get("batch")
-    if batch is not None and (not batch.get("safe") or not batch.get("date")):
-        out.append("batch needs a date, and `safe`: why a merge reaches nothing live")
     return out
 
 
@@ -149,7 +189,7 @@ def require_approval(a: dict) -> None:
         raise Stop("Filipe has not approved the Hi list: run `risk`, agree it with him, then set risk.approved "
                    "(the date) and risk.code")
     if risk.get("code") != risk_code(a):
-        raise Stop("the Hi list changed after Filipe approved it: run `risk` and agree it with him again")
+        raise Stop("the Hi list or level 3 changed after Filipe approved it: run `risk` and agree it with him again")
 
 
 # ---------------------------------------------------------------- files
@@ -184,7 +224,7 @@ def agents_md(a: dict) -> str:
         ("Skip review", "none"),
     ]
     if level3:
-        block.append(("Plan stops", "none; plans are reviewed by agents (\"Level 3\" in `workflow.md`)"))
+        block.append(("Plan stops", "none; agents review the plans (\"Level 3\" in `workflow.md`)"))
     block += [
         ("Model exceptions", "none"),
         ("Actions minutes", "private (quota), up to date required" if a["private"] else "public (free)"),
@@ -192,7 +232,7 @@ def agents_md(a: dict) -> str:
         ("Shared resources", "none"),
     ]
     if level3:
-        block.append((f"Batch mode (Filipe, {level3['date']})", "on, level 3. Rules in "
+        block.append((f"Batch mode, level 3 (Filipe, {level3['date']})", "on. Rules in "
                       "[`docs/batch-mode.md`](docs/batch-mode.md) (\"Batch mode\" and \"Level 3\" in `workflow.md`)."))
     lines = [f"# {a['title']}", "", a["about"], "",
              "Start with `README.md`, `PROJECT_STATUS.md` and `DECISIONS.md`.", ""]
@@ -297,7 +337,8 @@ def render(a: dict, numbers: dict | None = None) -> dict[str, str]:
         ".github/workflows/ci.yml": (HERE / "templates" / "ci.yml").read_text(encoding="utf-8"),
         ".github/workflows/pr-text.yml": (CLAUDE / "pr-text.yml").read_text(encoding="utf-8"),
         ".github/pull_request_template.md": (CLAUDE / "epics" / "pr-body.md").read_text(encoding="utf-8")
-                                            + "\n## What changed\n\n## Checks\n\n## Questions and decisions\n",
+                                            + "\n## What changed\n\n" + (HI_EVIDENCE if a.get("batch") else "")
+                                            + "## Tests\n\n## Questions and decisions\n",
         ".github/ISSUE_TEMPLATE/issue.md": "---\nname: Issue\nabout: One piece of work, with its scope and acceptance\n---\n\n"
                                            + (CLAUDE / "epics" / "issue.md").read_text(encoding="utf-8"),
         "tools/check_repo.py": (HERE / "templates" / "check_repo.py").read_text(encoding="utf-8"),
@@ -469,19 +510,20 @@ class Publisher:
         if login.lower() != a["owner"].lower():
             raise Stop(f"gh is signed in as {login}, not {a['owner']}")
         info = self.gh.get(self.base)
-        main = None
+        self.exists, main = bool(info), None
         if info:
             if info["private"] != a["private"]:
                 raise Stop(f"{self.url} exists with the other visibility; nothing was changed")
             main = self.remote_main()
         if main is None:
             self.check_folder()
-        print(f"{self.url} ({'private' if a['private'] else 'PUBLIC'})")
+        print(f"{self.url} ({'private' if a['private'] else 'PUBLIC'})\n  level 3 (agents merge at every risk): "
+              + ("ON" if a.get("batch") else "off"))
         if not info:
             self.do("create the repo", "POST", "user/repos", {
                 "name": a["name"], "description": a["about"][:350], "private": a["private"], "has_wiki": False,
                 "delete_branch_on_merge": True})
-        elif not info.get("delete_branch_on_merge"):
+        elif main is None and not info.get("delete_branch_on_merge"):
             self.do("delete branches after a merge", "PATCH", self.base, {"delete_branch_on_merge": True})
         if main is None:
             # Issues come before the first commit, so the only push to main already holds their numbers.
@@ -491,9 +533,15 @@ class Publisher:
             self.milestones()
             self.issues()
             self.first_push()
-        self.protect()
-        if self.yes:
-            self.report_drift()
+            self.protect()
+            if self.yes:
+                self.report_drift()
+        elif self.gh.get(f"{self.base}/branches/main/protection") is None:
+            self.protect()  # the run that made the first commit stopped before this
+            if self.yes:
+                self.report_drift()
+        else:
+            print("  the repo is already set up; `change-ledger issues` reports its drift")
         print(f"{self.count} change{'' if self.count == 1 else 's'}" + ("" if self.yes else
               ". Nothing was written: run again with --yes to do it") if self.count else "nothing to do")
 
@@ -532,6 +580,8 @@ class Publisher:
 
     def labels(self) -> None:
         a, have = self.a, {x["name"].lower() for x in self.state["labels"]}
+        if not self.yes and not self.exists:
+            have = set(GITHUB_DEFAULT_LABELS)  # what GitHub gives a new repo
         scheme = ledger.scheme_labels([e["slug"] for e in a["epics"]], [x["slug"] for x in a["risk"]["areas"]])
         for name in GITHUB_DEFAULT_LABELS:
             if name in have:
@@ -564,6 +614,7 @@ class Publisher:
                 fields["milestone"] = milestone
             made = self.do(f"create issue: {title} ({', '.join(labels)})", "POST", f"{self.base}/issues", fields)
             if not made:
+                self.do(f"title it {self.a['prefix']}-<its number>: {title}", "PATCH", "")
                 return None
             issue = {"db": made["id"], "number": made["number"], "title": title, "parent": None, "blocked_by": []}
             self.state["issues"].append(issue)
@@ -623,11 +674,7 @@ class Publisher:
         self.git("push", "-q", "-u", "origin", "main")
 
     def protect(self) -> None:
-        now = self.gh.get(f"{self.base}/branches/main/protection") or {}
-        checks = now.get("required_status_checks") or {}
-        if (checks.get("strict") and set(REQUIRED_CHECKS) <= set(checks.get("contexts") or [])
-                and (now.get("enforce_admins") or {}).get("enabled")):
-            return
+        """Only when main has no protection: a rule changed later is never overwritten."""
         self.do("protect main: up-to-date branches, the checks ci and pr-text, admins included", "PUT",
                 f"{self.base}/branches/main/protection", {
                     "required_status_checks": {"strict": True, "contexts": list(REQUIRED_CHECKS)},
@@ -663,7 +710,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Hi   {x['slug']}: {x['covers']}\n     {', '.join(x['paths'])}")
             for x in answers["risk"].get("rules", []):
                 print(f"{x['risk']:4} {x['why']}\n     {', '.join(x['paths'])}")
-            print(f"Med  everything else\n\nOnce Filipe agrees: risk.approved = \"<date>\", risk.code = \"{risk_code(answers)}\"")
+            batch = answers.get("batch")
+            print("Med  everything else\n\nLevel 3 (agents merge at every risk): " + (f"ON. {batch['safe']}" if batch else "off"))
+            print(f"\nOnce Filipe agrees: risk.approved = \"<date>\", risk.code = \"{risk_code(answers)}\"")
         elif args.cmd == "new":
             cmd_new(answers, args.dir)
         else:
