@@ -11,12 +11,13 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet) | Linked into `~/.claude/agents/` |
 | `claude/hooks/bash-policy.py` | The PreToolUse hook on every Bash call: denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
 | `claude/frameworks/` | Project-management frameworks a project opts into with `**Framework:**`: `epics.md` (and `epics-migration.md`, the migration contract) and `phases.md`; `none` has no file ("Framework" in `workflow.md`) | Read in place from `~/.agents/claude/frameworks/` |
-| `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Copied by hand into a new project |
+| `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Written by `tools/repo-starter/` for a new project; copied by hand into an existing one |
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
 | `claude/templates/pr-text.yml` | The PR-text check of the epics framework: a PR names its issue and its epic ("PRs and links" in `claude/frameworks/epics.md`); reads the prefix from `AGENTS.md` | Copied unchanged to `.github/workflows/pr-text.yml` |
 | `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs, the job shape that keeps billed minutes down, and the `ci` aggregate required check ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
 | `claude/settings.fragment.json` | Default model and effort (Opus at medium), Opus as the fallback model | Merged into `~/.claude/settings.json` |
 | `tools/skill-export/` | `export_claude_ai.py`, which builds the claude.ai copy of a skill ("Skills in the Claude app") | Run by hand, not linked |
+| `tools/repo-starter/` | `repo_starter.py`, which creates a new project repo with this workflow in place ([its README](tools/repo-starter/README.md)) | Run by hand, not linked |
 | `tools/change-ledger/` | `change-ledger`, the local database of changes per project: command, HTML report template, tests | Linked as `~/.local/bin/change-ledger` |
 
 ## Install (Linux or WSL)
@@ -150,7 +151,7 @@ Each project declares its workflow in the "Agent workflow" section of its `AGENT
 | reviewed | open-data-platform, aconta, pedsletter, plantao, agent-config | Opus dev; `code-reviewer` before each code PR; `po-reviewer` on every issue rated above Sm + Lo |
 | solo | dra-victoria-laufer, dra-victoria-laufer-assets, filipeoliveira-hub, filipeoliveira-hub-assets | Opus for everything, no reviewers |
 
-A new project repo needs GitHub's "Automatically delete head branches" on, so merged branches go away without anyone deleting them: `gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`.
+Create a new project with `tools/repo-starter/`. A repo made any other way needs GitHub's "Automatically delete head branches" on, so merged branches go away without anyone deleting them: `gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`.
 
 Extra reviewers are subagent files in the project's own `.claude/agents/`. Every project uses the global `code-reviewer`; a project's own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item (aconta keeps its hard-rule checklist there).
 

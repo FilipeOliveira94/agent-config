@@ -27,7 +27,8 @@ permissions:
 jobs:
   pr-text:
     name: pr-text
-    runs-on: ubuntu-24.04
+    # GitHub's runner, until a private repo's CI_RUNS_ON variable names a self-hosted one; a fork never uses it.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.CI_RUNS_ON || 'ubuntu-24.04' }}
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
