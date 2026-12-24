@@ -102,7 +102,7 @@ def shape_problems(a: dict) -> list[str]:
             out.append(f"{name} is a list of tables")
             continue
         for n, x in enumerate(entries, 1):
-            out += [f"{name} {n} needs {k}, as text" for k in strings if not texts([x.get(k)])]
+            out += [f"{name} {n} needs {k}, as quoted text" for k in strings if not texts([x.get(k)])]
             out += [f"{name} {n} needs {k}, as a list of texts" for k in lists if not texts(x.get(k))]
             out += [f"{name} {n}: {k} is a list of texts" for k in ("hi", "after") if x.get(k) and not texts(x[k])]
             if isinstance(x.get("title"), str) and (x["title"] != x["title"].strip() or "\n" in x["title"]
