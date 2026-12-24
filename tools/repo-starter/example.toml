@@ -1,0 +1,72 @@
+# An example answers file: made-up project. Keep a real one outside this repo, which is public.
+name = "field-notes"
+owner = "FilipeOliveira94"
+prefix = "FLD"
+title = "Field notes"
+about = "A notebook for bird sightings that works without a connection."
+private = true                       # a public repo also needs: license = "MIT"
+principles = ["A sighting is never lost: it is saved on the device first."]
+
+[risk]
+# `repo_starter.py risk <file>` prints the list and the code. Set both once Filipe agrees; the code
+# changes with the list, so an old approval never covers a new list.
+approved = "2026-12-24"
+code = "c5ba5724"
+
+[[risk.areas]]
+slug = "agent-ci"
+covers = "agent rules, checks and workflows"
+paths = ["AGENTS.md", "CLAUDE.md", ".claude/*", ".github/*", "docs/batch-mode.md", "tools/check_repo.py"]
+
+[[risk.areas]]
+slug = "secrets"
+covers = "anything that reads, stores or shows a key"
+paths = ["src/auth/*"]
+
+[[risk.areas]]
+slug = "database"
+covers = "migrations, and scripts that change stored data"
+paths = ["migrations/*"]
+
+[[risk.rules]]
+risk = "Lo"
+why = "docs and styles: a mistake is visible and cheap"
+paths = ["docs/*", "README.md", "*.css"]
+
+# Optional: agents plan and merge at every risk ("Level 3" in workflow.md). Leave it out to keep Hi with Filipe.
+[batch]
+date = "2026-12-24"
+safe = "A merge changes only `main`. Nothing is live until Filipe makes a release."
+
+[[epics]]
+slug = "capture"
+title = "Capture"
+definition = "Write down a sighting in the field."
+
+[[milestones]]
+title = "v0.1.0 Offline notebook"
+value = "you can save a sighting without a connection."
+
+[[issues]]
+key = "store"
+epic = "capture"
+milestone = "v0.1.0 Offline notebook"
+type = "planned"
+risk = "Hi"
+size = "Sm"
+hi = ["database"]
+title = "Keep sightings on the device"
+scope = "The first table and its migration."
+acceptance = ["A saved sighting is still there after a restart"]
+
+[[issues]]
+key = "form"
+epic = "capture"
+milestone = "v0.1.0 Offline notebook"
+type = "planned"
+risk = "Med"
+size = "Sm"
+after = ["store"]
+title = "Sighting form"
+scope = "One form: bird, place, time."
+acceptance = ["A sighting is saved in under ten seconds"]

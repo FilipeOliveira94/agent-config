@@ -1,0 +1,28 @@
+# The repo's checks, in one short job. GitHub bills each job as a whole minute, so there is no separate
+# docs-only job yet: add it from agent-config's claude/templates/ci-docs-skip.yml when tests get slow.
+#
+# No run on pushes to main: main's protection needs an up-to-date branch, so the pull request already
+# tested the merged tree ("Minute budget" in ~/.agents/claude/workflow.md). A manual run works on any branch.
+#
+# Runner: GitHub's, until the repository variable CI_RUNS_ON names a self-hosted one (aconta's
+# docs/runbooks/ci-runner.md). A fork's pull request always runs on GitHub's.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.CI_RUNS_ON || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Risk rules, secrets and schedules
+        run: python3 tools/check_repo.py
