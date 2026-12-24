@@ -153,7 +153,7 @@ A project runs batch mode while its "Agent workflow" block, on `origin/main` (or
 - **Batches.** A thread holds a batch of issues on one screen or area, the exception to "one thread per issue". Its one PR closes each of them (a `Closes #<N>` line per issue). The batch takes the highest risk of its issues, and the size of the whole batch.
 - **Plans.** A plan that stops ("What the rating decides" and the project's `Plan stops` line) goes to the coordinator when the batch is Lo or Med risk, and to Filipe when it is Hi. The thread records `- plan approved: coordinator, <adjustments or "as proposed">`.
 - **Reviews.** One `code-reviewer` round, one fix round, then a re-check of the fixes only. A finding that is not a bug, a security issue or a hard-rule break is listed in the PR as a follow-up, not fixed. A finding still open after the re-check goes to Filipe ("Reviewers"). `po-reviewer` runs only on Hi work, on the plan and the finished branch; at level 3 it also reviews every plan above Sm + Lo. For UI work, the `browser-proof` table is the acceptance evidence.
-- **Handoff.** The issue thread sends the coordinator one line: the PR, each check with its state, and each reviewer's verdict. The coordinator reads only that line, and at level 3 the `## Hi evidence` section of a Hi PR.
+- **Handoff.** The issue thread sends the coordinator one line: the PR, its risk as seen at the end, each check with its state, and each reviewer's verdict. The coordinator reads only that line, and at level 3 the `## Hi evidence` section of a Hi PR.
 - **Merge.** The coordinator merges a PR only when it is Lo or Med risk (any risk at level 3, under that section's gates) and "Merge handoff" holds (every check green, no conflict, a stacked PR's base is `main`), with `gh pr merge <n> --merge` typed alone. Outside level 3 it hands Hi PRs to Filipe. The `bash-policy.py` hook allows that command only from a main checkout on `main` whose `AGENTS.md` on `origin/main` has the line, and denies every other merge, including from a worktree, a subagent or another project, with any other flag, and through `gh api`. The hook cannot see a PR's risk or level: those limits are the coordinator's rule alone.
 - **Models.** A project's `Model exceptions` line may run Lo batches on Sonnet. Med batches run on Opus medium, Hi or Lg ones on Opus high ("Model policy").
 - **Cost.** The target is about 15M tokens per PR. Every 5 merges, the coordinator runs `change-ledger stats --since <batch-mode start date>` and flags to Filipe each PR over 20M.
@@ -171,8 +171,8 @@ What stands in for his approval:
 
 - **Brief.** The issue's acceptance comes from a brief Filipe approved. An issue without one, or a change to the acceptance, goes to him first.
 - **Plan.** `Plan stops` is `none`, so no plan waits for Filipe, but every plan above Sm + Lo waits for the coordinator. The issue thread sends it the plan and ends its turn. The coordinator runs `po-reviewer` on it (mode `plan`) and says to go on only when the verdict is APPROVED. NEEDS FILIPE goes to him.
-- **Lg work** is split into PRs of Md or smaller, each with its own acceptance. The last one is checked against the whole acceptance.
-- **Independent check, for every Hi PR.** The coordinator starts it, never the issue thread, as a new subagent that gets only the PR's acceptance and its branch. It writes down the results it expects before it reads the code or its tests, then runs the branch and compares. The coordinator tells the issue thread only which results were wrong. It merges only when all of them match.
+- **Lg work** is split into PRs of Md or smaller. The plan that `po-reviewer` approves says which part of the issue's acceptance each PR meets, and every PR keeps the issue's risk. On the last one, the coordinator runs the independent check below against the whole acceptance, at any risk.
+- **Independent check, for every Hi PR.** The coordinator starts it, never the issue thread, as a new subagent that gets only the branch and the acceptance, copied from the issue (for a split PR, its part in the approved plan) and never from the PR text. It writes down the results it expects before it reads the code or its tests, then runs the branch and compares. The coordinator tells the issue thread only which results were wrong. It merges only when all of them match.
 - **Evidence, for every Hi PR.** The PR text has a `## Hi evidence` section with five lines: `Effect` (what changes for a user), `Rules at stake` (each with the test that fails if it breaks), `Verdicts` (each reviewer), `Not verified` (or "nothing") and `Undo`. The coordinator reads this section itself before it merges. A missing line, or a rule at stake under `Not verified`, means no merge.
 - **Database changes** run first on a copy, with a backup and a tested restore.
 
@@ -181,6 +181,8 @@ What still goes to Filipe:
 - a release or install, and any step on a system in use;
 - a PR that removes or weakens a check, a limit or a rule for agents, or lets agents do something new;
 - one question in product terms after two failed attempts, or when a "Reviewers" stop applies.
+
+Before each merge, the coordinator lists the PR's files (`gh pr diff <n> --name-only`) and treats it as Hi when one of them is Hi in the project, whatever the handoff says.
 
 Everything else in "Batch mode" and "Merge handoff" holds.
 
