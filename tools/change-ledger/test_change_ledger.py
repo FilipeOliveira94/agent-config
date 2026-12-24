@@ -834,10 +834,15 @@ class Flow(FlowBase):
         for line, expected in (("Hi risk, not Med risk", ({"Hi"}, set())),
                                ("`Lg` size or hi RISK except Md size", ({"Hi"}, {"Lg"})),
                                ("Hi risk but also Lg size, not Med risk", ({"Hi"}, {"Lg"})),
-                               ("none, except Hi risk", None)):
+                               ("none, except Hi risk", None), ("nonexistent", None),
+                               ("none", (set(), set())), ("`none`; agents review plans", (set(), set()))):
             with self.subTest(line=line):
                 (self.repo / "AGENTS.md").write_text(AGENTS + f"- **Plan stops:** {line}\n")
                 self.assertEqual(cl.read_plan_stops(self.repo), expected)
+
+    def test_no_plan_goes_to_filipe_when_the_line_says_none(self):
+        self.assertNotIn("plan went to Filipe",
+                         self.finish_warning("Hi", "Lg", AGENTS + "- **Plan stops:** none; agents review plans\n"))
 
     def test_finish_without_a_plan_stops_rule_uses_the_default(self):
         self.assertIn("rated Med/Sm, so the plan went to Filipe under workflow.md's default",

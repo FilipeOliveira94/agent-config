@@ -547,13 +547,16 @@ def read_profile(top) -> str | None:
 
 def read_plan_stops(top) -> tuple[set[str], set[str]] | None:
     """The risks and sizes whose plan stops for Filipe, from the "Plan stops" line of the project's
-    Agent workflow block; None when there is no such line or it names no rating (workflow.md's default)."""
+    Agent workflow block; both empty for "none" (level 3: no plan stops); None when there is no such line
+    or it names no rating (workflow.md's default)."""
     for name in ("AGENTS.md", "CLAUDE.md"):
         path = Path(top) / name
         if path.is_file():
             m = PLAN_STOPS_RE.search(path.read_text(encoding="utf-8", errors="replace"))
             if m:
                 risks, sizes = set(), set()
+                if re.fullmatch(r"\W*none\W*", m.group(1), re.I):
+                    return risks, sizes
                 for word, axis in PLAN_STOP_RATING.findall(PLAN_STOP_NEGATION.split(m.group(1), 1)[0]):
                     word = word.capitalize()
                     if axis.lower() == "risk" and word in RISKS:

@@ -7,7 +7,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Hi risk here:** what makes an issue Hi in this project, beyond the general list
 - **Extra reviewers:** (reviewed only) `<agent>` from `.claude/agents/`, when `<paths or topics>`; or "none"
 - **Skip review:** `<kinds of PR that skip all gates>`, or "none" (docs-only changes always skip `code-reviewer`)
-- **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless")
+- **Plan stops:** above Sm + Lo (the default), or the ratings whose plan stops for approval, each named with its axis, for example "Hi risk or Lg size"; keep it on one line, and put exceptions after a ";" (the parser stops at "not", "except" and "unless"). `none` only in a level 3 project ("Level 3" in `workflow.md`)
 - **Model exceptions:** for example "in batch mode, Lo work runs on Sonnet", or "none"; never a version number ("Model policy" in `workflow.md`)
 - **Framework:** `epics`, `phases` or `none` (no roadmap or GitHub-issue rules; the default when the line is missing); the rules are in `~/.agents/claude/frameworks/<name>.md`
 - **ID prefix:** (epics) 2–4 capital letters; new IDs are `<prefix>-<issue number>`, for example `PLT-57`
