@@ -505,6 +505,7 @@ PROFILE_RE = re.compile(r"\*\*Profile:\*\*\s*`?(reviewed|solo)\b", re.I)
 # Only the text before the first ";" and before a negation ("Hi risk, not Med risk") counts, and only
 # ratings named with their axis: "Med risk", "Lg size".
 PLAN_STOPS_RE = re.compile(r"^\s*[-*]\s*\*\*Plan stops\b[^*\n]*\*\*:?[ \t]*([^;\n]*)", re.I | re.M)
+LEVEL_3_RE = re.compile(r"^- \*\*Batch mode, level 3 \(", re.M)  # workflow.md, "Level 3": the exact form
 PLAN_STOP_NEGATION = re.compile(r"\b(?:not|except|unless)\b", re.I)
 PLAN_STOP_RATING = re.compile(r"`?\b(Lo|Med|Hi|Sm|Md|Lg)`?\s+(risk|size)\b", re.I)
 
@@ -547,16 +548,17 @@ def read_profile(top) -> str | None:
 
 def read_plan_stops(top) -> tuple[set[str], set[str]] | None:
     """The risks and sizes whose plan stops for Filipe, from the "Plan stops" line of the project's
-    Agent workflow block; both empty for "none" (level 3: no plan stops); None when there is no such line
+    Agent workflow block; both empty for "none" in a level 3 project; None when there is no such line
     or it names no rating (workflow.md's default)."""
     for name in ("AGENTS.md", "CLAUDE.md"):
         path = Path(top) / name
         if path.is_file():
-            m = PLAN_STOPS_RE.search(path.read_text(encoding="utf-8", errors="replace"))
+            text = path.read_text(encoding="utf-8", errors="replace")
+            m = PLAN_STOPS_RE.search(text)
             if m:
                 risks, sizes = set(), set()
                 if re.fullmatch(r"\W*none\W*", m.group(1), re.I):
-                    return risks, sizes
+                    return (risks, sizes) if LEVEL_3_RE.search(text) else None
                 for word, axis in PLAN_STOP_RATING.findall(PLAN_STOP_NEGATION.split(m.group(1), 1)[0]):
                     word = word.capitalize()
                     if axis.lower() == "risk" and word in RISKS:
