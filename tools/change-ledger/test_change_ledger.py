@@ -834,10 +834,24 @@ class Flow(FlowBase):
         for line, expected in (("Hi risk, not Med risk", ({"Hi"}, set())),
                                ("`Lg` size or hi RISK except Md size", ({"Hi"}, {"Lg"})),
                                ("Hi risk but also Lg size, not Med risk", ({"Hi"}, {"Lg"})),
-                               ("none, except Hi risk", None)):
+                               ("none, except Hi risk", None), ("nonexistent", None),
+                               ("none", None)):
             with self.subTest(line=line):
                 (self.repo / "AGENTS.md").write_text(AGENTS + f"- **Plan stops:** {line}\n")
                 self.assertEqual(cl.read_plan_stops(self.repo), expected)
+
+    def test_no_plan_goes_to_filipe_at_level_3(self):
+        level_3 = "- **Batch mode, level 3 (Filipe, 2026-12-24):** on\n"
+        for stops in ("none", "`none`; agents review plans"):
+            self.assertNotIn("plan went to Filipe",
+                             self.finish_warning("Hi", "Lg", AGENTS + f"- **Plan stops:** {stops}\n" + level_3))
+
+    def test_none_outside_level_3_keeps_the_default(self):
+        for line in ("", "- **Batch mode (Filipe, 2026-12-24):** on, not level 3 yet\n",
+                     "- **Batch mode (Filipe, 2026-12-24):** on, level 3\n"):
+            with self.subTest(line=line):
+                self.assertIn("so the plan went to Filipe",
+                              self.finish_warning("Hi", "Lg", AGENTS + "- **Plan stops:** none\n" + line))
 
     def test_finish_without_a_plan_stops_rule_uses_the_default(self):
         self.assertIn("rated Med/Sm, so the plan went to Filipe under workflow.md's default",
