@@ -44,7 +44,7 @@
 #       pull_request:
 #         paths: ['**/package-lock.json', '**/package.json', '**/uv.lock', '**/pyproject.toml']
 #       schedule:
-#         - cron: '17 9 * * 1'
+#         - cron: '17 13 * * 6'
 #       workflow_dispatch:
 
 name: CI
