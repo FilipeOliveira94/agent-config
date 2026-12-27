@@ -56,11 +56,11 @@ PR merges are decided by the hook alone, so `settings.json` must not deny `Bash(
 3. In `~/.claude/settings.json` under `permissions.deny`, remove `"Bash(gh pr merge*)"` and make sure `"mcp__t3-code__pull_request_merge"` is listed.
 4. Check: `~/.claude/hooks/bash-policy.py --test` ends with `N/N passed`, and `readlink ~/.claude/hooks/bash-policy.py` points into `~/.agents/claude/hooks/`.
 
-5. `permissions.ask` in the same file is a backstop for when the hook is missing or times out, and it beats the hook's allow. Keep there the connected tools that always send, share or delete. Leave out `Bash(crontab*)`, `Bash(docker volume rm*)` and `Bash(dd *)`: they would ask again about calls the hook allows.
-
 The hook runs on every matching call, so open sessions use the new file at once. Restart a session (the batch-mode coordinator in particular) to load the changed `settings.json`.
 
 Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/main` (or `origin/master`) ref has a `- **Batch mode` line in its "Agent workflow" section. The hook reads that local ref, so after the PR that removes the line merges, the allowance lasts until that main checkout fetches: pull (or fetch) it.
+
+`permissions.ask` in `~/.claude/settings.json` is a backstop for when the hook is missing or times out, and it beats the hook's allow. Keep there the connected tools that always send, share or delete. Leave out `Bash(crontab*)`, `Bash(docker volume rm*)` and `Bash(dd *)`: they would ask again about calls the hook allows.
 
 The merge rule is a guard rail against mistakes, not a security boundary. It cannot see a PR's risk: which PRs may merge (Lo and Med, or Hi in a level 3 project) is the coordinator's rule, and a Hi PR merged by mistake is not blocked. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), a main-session thread that `cd`s into the batch-mode main checkout (the hook checks where the command runs, not which thread runs it), or an agent that clones a batch-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook.
 
