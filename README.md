@@ -163,7 +163,7 @@ Each project declares its workflow in the "Agent workflow" section of its `AGENT
 
 Create a new project with `tools/repo-starter/`. A repo made any other way needs GitHub's "Automatically delete head branches" on, so merged branches go away without anyone deleting them: `gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`.
 
-Extra reviewers are subagent files in the project's own `.claude/agents/`. Every project uses the global `code-reviewer`; a project's own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item (aconta keeps its hard-rule checklist there).
+Extra reviewers are subagent files in the project's own `.claude/agents/`; the trigger decides when one runs, not the rating. Every project uses the global `code-reviewer`; a project's own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item (aconta keeps its hard-rule checklist there).
 
 ## Two homes on Windows
 

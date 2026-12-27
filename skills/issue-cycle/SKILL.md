@@ -79,7 +79,7 @@ Before the first edit, and when you resume an issue, check where you are: `git r
 Merge `origin/main`, then run lint and the full local CI, not only the touched suites, and read the exit status, not a grep of the output. Start the reviewers only after that run ends.
 
 1. `code-reviewer`, with the base branch and the goal of the change, unless the change is docs-only or text-only.
-2. The project's extra reviewers whose trigger matches.
+2. Each of the project's extra reviewers whose trigger matches, at any rating and on a docs-only or text-only change too.
 3. Above Sm + Lo, `po-reviewer` (mode `acceptance`), with the issue ID, the rating, the base branch and the checks run with their output.
 
 Check each finding against the code. Fix the ones that hold. For one that does not, change no code: give the reviewer the evidence in the next round and note it in the PR. After a fix, run every check again, not only the one that failed, then run that reviewer again. "Reviewers" says what must be fixed and when to stop and report to Filipe; name the trigger when you stop.

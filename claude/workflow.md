@@ -46,14 +46,15 @@ Every issue has two independent ratings: Size is how much work it is, Risk is ho
 
 ## What the rating decides
 
-| Rating | Plan | Review gates (profile `reviewed`) | Thread effort |
+| Rating | Plan | Review gates (profile `reviewed`), including each extra reviewer whose trigger matches | Thread effort |
 | --- | --- | --- | --- |
 | Sm + Lo | Plan and implement straight through to the PR | `code-reviewer` | Opus medium |
 | Sm + Med, Md + Lo, Md + Med | Plan, then stop for Filipe's approval | `po-reviewer` on the plan; `code-reviewer`, then `po-reviewer` on the finished branch | Opus medium |
-| Any Hi | Plan, then stop. The plan names the hard rules at stake and the tests written first | As above, plus the extra reviewers whose trigger matches | Opus high |
+| Any Hi | Plan, then stop. The plan names the hard rules at stake and the tests written first | As above | Opus high |
 | Any Lg | Plan, then stop. The plan says whether to split it | As above | Opus high |
 
-- A docs-only or text-only change skips `code-reviewer`, in every project. The block's "Skip review" line adds kinds of PR that skip all gates.
+- A project's extra reviewers review the finished branch, after `code-reviewer`, whenever their trigger matches, at any rating.
+- A docs-only or text-only change skips `code-reviewer`, in every project, but not an extra reviewer whose trigger matches. The block's "Skip review" line adds kinds of PR that skip all gates, extra reviewers included.
 - A project whose plans stop on fewer ratings has a `**Plan stops:**` line in its block. It names each rating with its axis ("Hi risk or Lg size"); text after the first ";" and anything after "not", "except" or "unless" is commentary. `none` counts only in a level 3 project.
 - `po-reviewer` on the plan runs only when the plan stops. An issue that skips the stop keeps every other gate in its row, `po-reviewer` on the finished branch included.
 - In a batch-mode project, "Batch mode" below says who approves the plan, and `batch-mode.md` says which review gates and rounds run instead of these.
