@@ -154,7 +154,7 @@ Neither tool below is installed. Agents search code with Grep, Read and the Expl
 
 ## Projects
 
-Each project declares its workflow in the "Agent workflow" section of its `AGENTS.md`: profile, language, Hi-risk areas, extra reviewers, review exceptions and model exceptions. A project without that section makes Claude ask for one before its first task. Every issue is rated Size (Sm, Md, Lg) and Risk (Lo, Med, Hi); the rating decides whether Claude stops for plan approval, which reviewers run and the starting effort.
+Each project declares its workflow in the "Agent workflow" section of its `AGENTS.md`: profile, language, Hi-risk areas, extra reviewers, review exceptions and model exceptions. A project without that section makes Claude ask for one before its first task. Every issue is rated Size (Sm, Md, Lg) and Risk (Lo, Med, Hi); the rating decides whether Claude stops for plan approval, whether `po-reviewer` runs and the starting effort.
 
 | Profile | Projects | What runs |
 | --- | --- | --- |
