@@ -1093,7 +1093,7 @@ def import_roadmap(con, project: str, path: str, text: str) -> int:
 
 # ---------------------------------------------------------------- GitHub issues
 
-# Each roadmap issue not done has one GitHub issue titled "<ID>: <title>" (workflow.md, "GitHub issues").
+# Each roadmap issue not done has one GitHub issue titled "<ID>: <title>" (frameworks/phases.md, "GitHub issues").
 # The title prefix is the whole mapping: the roadmap needs no column for it.
 DONE_STATUSES = {"delivered", "verified", "withdrawn", "done", "merged", "closed", "cancelled", "canceled"}
 GH_TITLE_ID = re.compile(r"^\s*(" + ISSUE_RE + r")\s*:")

@@ -8,6 +8,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | --- | --- | --- |
 | `skills/<name>/` | Skills shared by Claude Code and Codex | Linked into `~/.claude/skills/`. Codex reads `~/.agents/skills/` directly |
 | `claude/workflow.md` | Dev workflow: language, roles, Size and Risk rating, review gates, model policy and escalation | Imported by `~/.claude/CLAUDE.md`, so every Claude Code session loads it |
+| `claude/workflow/` | The parts of the workflow only some sessions need: `batch-mode.md`, `ci.md`, `threads.md` | Read in place from `~/.agents/claude/workflow/` when `workflow.md` says so |
 | `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet) | Linked into `~/.claude/agents/` |
 | `claude/hooks/bash-policy.py` | The PreToolUse hook on every Bash call: denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
 | `claude/frameworks/` | Project-management frameworks a project opts into with `**Framework:**`: `epics.md` (and `epics-migration.md`, the migration contract) and `phases.md`; `none` has no file ("Framework" in `workflow.md`) | Read in place from `~/.agents/claude/frameworks/` |
