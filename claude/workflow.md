@@ -22,7 +22,7 @@ Filipe's development flow, loaded into every Claude Code session. Each project's
 - Agents create and update GitHub issues only as the project's framework file describes ("Framework"). They never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed, and an agent that adds a sub-issue to a closed epic reopens it.
 - There are no PO or reviewer bots, and no fallback to another provider.
 - The `bash-policy.py` hook denies every PR merge except the coordinator's, and any command whose text only mentions one. Pass such text in a file (`--body-file`, `git commit -F`).
-- Every project repo has GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`), so nobody deletes a merged branch by hand.
+- Every project repo must have GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`), so nobody deletes a merged branch by hand.
 
 ## Size and risk
 
@@ -56,6 +56,7 @@ Every issue has two independent ratings: Size is how much work it is, Risk is ho
 - A docs-only or text-only change skips `code-reviewer`, in every project. The block's "Skip review" line adds kinds of PR that skip all gates.
 - A project whose plans stop on fewer ratings has a `**Plan stops:**` line in its block. It names each rating with its axis ("Hi risk or Lg size"); text after the first ";" and anything after "not", "except" or "unless" is commentary. `none` counts only in a level 3 project.
 - `po-reviewer` on the plan runs only when the plan stops. An issue that skips the stop keeps every other gate in its row, `po-reviewer` on the finished branch included.
+- In batch mode, `batch-mode.md` sets who approves the plan and which review gates and rounds run.
 - Apply the adjustments that come with an approval before implementing.
 - The effort is set when the thread starts. When `change-ledger start` warns that a Hi or Lg change runs below high, say so at the top of the plan. Without that warning, never ask Filipe to confirm your effort.
 
@@ -89,7 +90,7 @@ A bug or issue found during the work is recorded as the framework says, with a `
 
 ## Reviewers
 
-- A project's extra reviewers are subagents in its `.claude/agents/`; the block names each one and its trigger. Its own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item. Never copy a global reviewer into a project.
+- A project's extra reviewers are subagents committed in its `.claude/agents/`; the block names each one and its trigger. Its own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item. Never copy a global reviewer into a project.
 - Review the finished branch, not each edit. A code commit made for Filipe's feedback after the PR opened gets one `code-reviewer` round before its push.
 - Fix every critical issue and every NOT MET criterion, then run that reviewer again. Stop and report to Filipe when the same finding is still open after 2 fix rounds, or when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ).
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
@@ -134,12 +135,12 @@ Read `~/.agents/claude/workflow/threads.md` before handing out an issue, startin
 
 ## Batch mode
 
-A project is in batch mode while its block, on `origin/main` (or `origin/master`), has a `- **Batch mode …**` line naming its batch-mode file. One coordinator thread runs batches of issues in parallel. **There, the coordinator and every issue thread read `~/.agents/claude/workflow/batch-mode.md` and the project's file before launching a thread, planning, reviewing, handing off or merging.** These limits always hold:
+A project is in batch mode while its block, on `origin/main` (or `origin/master`), has a `- **Batch mode …**` line naming its batch-mode file. One coordinator thread runs batches of issues in parallel. **There, the coordinator and every issue thread read `~/.agents/claude/workflow/batch-mode.md` and the project's file before launching a thread, planning, reviewing, handing off or merging.** These limits hold, except where "Level 3" changes them:
 
 - The project's file or block may change the batch-mode defaults, but may only narrow the merge rules. Only "Level 3" widens them.
 - The coordinator approves plans and merges PRs of Lo and Med risk. Hi plans and Hi merges are Filipe's. A batch takes the highest risk of its issues.
 - The coordinator works in the main checkout on `main`, where it reads, fetches and merges. It never edits files, commits, switches that checkout's branch or does issue work.
-- It merges only when "Merge handoff" holds and the PR's base is `main`, with `gh pr merge <n> --merge` typed alone. The hook allows that only from a main checkout on `main` whose `AGENTS.md` on `origin/main` has the line; it denies every other form, `gh api`, worktrees and subagents. It cannot see a PR's risk or level: those limits are the coordinator's to keep.
+- It merges only when "Merge handoff" holds and a stacked PR's base is `main`, with `gh pr merge <n> --merge` typed alone. The hook allows that only from a main checkout on `main` whose `AGENTS.md` on `origin/main` has the line; it denies every other form, `gh api`, worktrees and subagents. It cannot see a PR's risk or level: those limits are the coordinator's to keep.
 - A PR that adds, changes or removes the batch-mode line, the `Plan stops` line or the batch-mode file is Hi, is not a docs-only change, and only Filipe merges it, in every project and at level 3 too.
 
 ### Level 3
@@ -158,7 +159,7 @@ At level 3, agents plan, build and merge at every risk and size. Filipe settles 
 
 ## CI
 
-Read `~/.agents/claude/workflow/ci.md` before changing a CI workflow, its triggers or its required checks, or setting up a runner.
+Read `~/.agents/claude/workflow/ci.md` before changing a CI workflow, its triggers or its required checks, or setting up or changing a runner.
 
 ### Minute budget
 

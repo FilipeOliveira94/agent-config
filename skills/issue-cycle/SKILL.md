@@ -53,7 +53,7 @@ Answer, one line each, every item that applies (the acceptance may already answe
 
 **Roadmap.** Follow the framework file ("Framework"): issue PRs leave roadmap rows alone, except as it says at the start and end of a phase or milestone, for a new issue, for a scope Filipe changed, and under `**Roadmap rows:** per issue`. When this issue is the first or the last open one of its phase or milestone, the plan covers that work too (`start` says so only under `epics`). Under `epics`, an acceptance that reads `To be written when the issue is planned` is written in the plan and, on approval, put in the issue body (`gh issue edit <N> --body-file <file>`, never from an empty file).
 
-**Stop or go on**, as "What the rating decides" and the project's `Plan stops` line say. When the plan stops, present it, end the turn and wait for the approval before touching code. In a `reviewed` project, first run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When Filipe replies, restate an answer in Filipe's own words as concrete behaviour (a sketch for UI) before mapping it to an option; stop to confirm only when two readings lead to different behaviour. Apply the adjustments before implementing.
+**Stop or go on**, as "What the rating decides" and the project's `Plan stops` line say. When the plan stops, present it, end the turn and wait for the approval before touching code. In a `reviewed` project, first run `po-reviewer` (mode `plan`) with the issue ID, the rating and the plan, fix what it points out and show its verdict with the plan. When Filipe replies, restate an answer in Filipe's own words in the PR text as concrete behaviour (a sketch for UI) before mapping it to an option; stop to confirm only when two readings lead to different behaviour. Apply the adjustments before implementing.
 
 ## 2. Implement
 
@@ -72,7 +72,7 @@ Before the first edit, and when you resume an issue, check where you are: `git r
 - When the repo has a `verify` skill (`.claude/skills/verify/`), run it before the review gates and put its result in the PR. `browser-proof` stays the method for the browser part.
 - Exercise each behaviour of the issue the way the user would, on the surface the user sees; a green internal check is not enough. A behaviour that was not exercised is not done: say which one and why.
 - When the issue changes something a person sees or does in a browser, follow the `browser-proof` skill and put its statement table in the PR. Its subagent looks at the screenshots; you do not `Read` them.
-- A command or settings step handed to Filipe runs once first, or is checked through the API (that the account and plan allow it).
+- A check command or settings step handed to Filipe (in the PR, the docs or `--owner-actions`) runs once first, or is checked through the API (that the account and plan allow it).
 
 ## 4. Review (profile `reviewed`)
 
@@ -104,7 +104,7 @@ Then the folded record: `<details><summary>Ledger record: rating, checks, review
 - the "Questions and decisions" section, with each reviewer's final verdict as its last reviewer line, or which gates were skipped and why;
 - `</details>` as the last line of the file.
 
-**Issue links.** `Closes #<N>` for each GitHub issue the PR completes, `Refs #<N>` for one it only advances; under `epics` also the `Part of #<epic>` or `Closes #<epic>` line that `start` prints, and in a T3 thread link both the issue and the PR (`link_issue`, `link_pull_request`). Without them `finish` fails and records nothing. A PR that deliberately links no issue passes `--no-issue-link "<why>"` and has a `No issue link: <why>` line. Under `none` there is no such check.
+**Issue links.** `Closes #<N>` for each GitHub issue the PR completes, `Refs #<N>` for one it only advances; under `epics` also the `Part of #<epic>` or `Closes #<epic>` line that `start` prints, and in a T3 thread link both the issue and the PR (`link_issue`, `link_pull_request`). Without the lines `start` printed, `finish` fails and records nothing. A PR that deliberately links no issue passes `--no-issue-link "<why>"` and has a `No issue link: <why>` line. Under `none` there is no such check.
 
 **Every push.** Use conventional commits. Push the branch only when `git diff --stat origin/main...HEAD` lists the issue's files alone. Once the PR exists, check first that it is still open (`gh pr view <N> --json state -q .state | grep -qx OPEN && git push`); if it has merged, start a follow-up branch from `origin/main`.
 

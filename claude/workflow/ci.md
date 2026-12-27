@@ -1,6 +1,6 @@
 # CI workflows and runners
 
-Read this before changing a project's CI workflow, its triggers or its required checks, or setting up a runner. Push habits for private repos are in "Minute budget" in `~/.agents/claude/workflow.md`. The template is `~/.agents/claude/templates/ci-docs-skip.yml`.
+Read this before changing a project's CI workflow, its triggers or its required checks, or setting up or changing a runner. Push habits for private repos are in "Minute budget" in `~/.agents/claude/workflow.md`. The template is `~/.agents/claude/templates/ci-docs-skip.yml`.
 
 ## Docs-only skip
 
