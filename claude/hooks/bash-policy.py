@@ -45,22 +45,23 @@ INTERP = r'\b(?:bash|sh|zsh|python3?|node|ssh|psql|mysql|sqlite3|duckdb)\b'
 
 
 # a shell named as a command (`| bash`, `/bin/sh -c`), not a file name such as x.sh
-SHELL = r'(?<![\w.-])(?:ba|z|da|k)?sh(?![\w.-])'
+SHELL = r'(?<![\w.-])(?:ba|z|da|a|k|c|tc|fi)?sh(?![\w.-])'
+EVAL = r'(?<![\w./-])eval(?![\w./-])'
 
 
 def strip_heredocs(s):
     def rep(m):
         head = s[:m.start()].replace('\\\n', ' ').rsplit('\n', 1)[-1]
         line = m.group(3).replace('\\\n', ' ').rstrip()   # the rest of the opening line
-        if re.search(INTERP + r'|\beval\b', head) or line.endswith('|') or re.search(r'\|.*' + SHELL, line) or \
+        if re.search(INTERP + '|' + EVAL, head) or re.search(r'\|&?\s*(?:#.*)?$|\|.*' + SHELL, line) or \
                 re.match(r'\s*[)}][^\n]*\|[^\n]*' + SHELL, s[m.end():]):
             return m.group(0)   # heredoc fed to an interpreter is code: keep it
-        return '<<HEREDOC'
+        return '<<HEREDOC' + m.group(3)                   # the body goes; the rest of the line is commands
     return HEREDOC.sub(rep, s)
 
 
 P = (r'''(?:^|[;&|(`{\n'"]|\$\(|\b(?:then|do|else|xargs|sudo|time|nohup|exec|command|env)\s'''
-     r'''|\btimeout\s+(?:-\S+\s+)*\S+\s)\s*(?:\w+=\S*\s+)*''')      # `VAR=x cmd` is still cmd
+     r'''|\btimeout\s+(?:-\S+\s+)*\S+\s)\s*(?:\w+=(?:'[^']*'|"[^"]*"|[^\s'"])*\s+)*''')      # `VAR=x cmd` is still cmd
 
 
 def c(rx):
@@ -89,7 +90,7 @@ DENY = [
 ]
 DOCKER_DATA = c(r'docker(?:\s+compose|-compose)?\s+(?:\S+\s+)*(?:system\s+prune|volume\s+(?:rm|prune)|down\s+(?:\S+\s+)*(?:-v\b|--volumes))')
 # the command ends here: nothing but output redirects may follow
-ENDS = r'(?:\s*\d?>>?\s*(?:&\d|[^\s;&|()<>`]+))*\s*(?:$|[;&|)\n])'
+ENDS = r'(?:\s*(?:\d?|&)>>?\s*(?:&\d|[^\s;&|()<>`]+))*\s*(?:$|[;|)\n]|&(?!>))'
 # `env | cut -d= -f1`: variable names (and the later lines of a multi-line value, which hold no `=`)
 ENV_NAMES = r'''\s*cut\s+-d\s*['"]?=['"]?\s+-f\s*1(?:['"]\s*(?:$|[;&|)\n])|''' + ENDS + ')'
 ASK = [
@@ -182,7 +183,8 @@ def env_file_read(cmd):
 # Anything doubtful (a shell or eval in the command, a heredoc, a command built at run time, quotes that do not
 # pair up) skips nothing, so the ASK rules read the full text as before.
 RUNS_TEXT = re.compile(
-    SHELL + r'|\beval\b|(?:^|\s)(?:source|\.)\s+<\(|/dev/(?:stdin|fd)\b|\|\s*(?:at|batch)\b|\benv\s[^;&|\n]*-\w*[Ss]|'
+    SHELL + '|' + EVAL + r'|(?:^|\s)(?:source|\.)\s+<\(|/(?:stdin|fd)\b|\|\s*(?:at|batch|parallel)\b|'
+    r'\benv\s[^;&|\n]*-\w*[Ss]|'
     r'(?:^|[;&|(\n{]|\b(?:then|do|else|sudo|time|nohup|exec|command|env)\s)\s*["\']?(?:\$\(|\$\{?\w|`)', re.M)
 TOKEN = re.compile(
     r"\\.|(?<![^\s;&|()])#[^\n]*|\$'(?:\\.|[^'\\])*'|'[^']*'|\"(?:\\.|[^\"\\])*\""
@@ -465,14 +467,13 @@ def own_stack(cmd, ctx):
     try:
         cwd = os.path.realpath(ctx['cwd'])
         root = _t3_worktree(cwd)
-        joined = cmd.replace('\\\n', '')
-        parts = segments(joined)
-        if not root or not parts or ELSEWHERE.search(joined):
+        parts = segments(cmd)
+        if not root or not parts or ELSEWHERE.search(cmd) or ELSEWHERE.search(cmd.replace('\\\n', '')):
             return cmd, None
         name = os.path.basename(root)
         dirs, own = {cwd}, []                             # every folder the shell may be in at this point
         for start, end, _ in parts:
-            seg = joined[start:end]
+            seg = cmd[start:end].replace('\\\n', '')      # segments() ends one at a real newline
             word, _ = first_word(seg)
             cd = re.fullmatch(r'\s*cd\s+([\w./][\w./-]*)\s*', seg, re.ASCII)
             if cd:
@@ -488,9 +489,10 @@ def own_stack(cmd, ctx):
                              f"{name} ... down -v`, which needs no approval; any other name asks Filipe")
             if kind == 'own':
                 own.append((start, end))
+        rest = cmd
         for start, end in reversed(own):
-            joined = joined[:start] + ' true ' + joined[end:]
-        return joined, None
+            rest = rest[:start] + ' true ' + rest[end:]
+        return rest, None
     except Exception:
         return cmd, None
 
@@ -782,6 +784,8 @@ TESTS += [
     ("sed 's/a\\\\/x; sudo reboot now/e;#/' f", "ask"),        # `\\\\` is a backslash: the next / ends the pattern
     ("awk 'BEGIN{print \"sudo reboot now\"}' | . /dev/stdin", "ask"),
     ("awk 'BEGIN{print \"sudo reboot now\"}' | at now", "ask"),
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | parallel", "ask"),
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | . /proc/self/fd/0", "ask"),
     ("awk 'BEGIN{print \"sudo reboot now\"}' | xargs -I{} env -S '{}'", "ask"),
     # a heredoc that a shell reads is code
     ("cat <<EOF | \\\nbash\nsudo reboot now\nEOF", "ask"),
@@ -789,6 +793,12 @@ TESTS += [
     ("cat <<'EOF' | /bin/sh -s\nsudo reboot now\nEOF", "ask"),
     ("cat <<EOF | \"bash\"\nsudo reboot now\nEOF", "ask"),
     ("(cat <<EOF\nsudo reboot now\nEOF\n) | bash", "ask"),
+    ("cat <<EOF |&\nsudo reboot now\nEOF\nbash", "ask"),
+    ("cat <<EOF | # c\nsudo reboot now\nEOF\nbash", "ask"),
+    ("cat <<EOF | ash\nsudo reboot now\nEOF", "ask"),
+    ("cat <<EOF > f && sudo reboot now\nx\nEOF", "ask"),       # the opening line goes on after the marker
+    ("cat <<EOF > f; docker push y\nx\nEOF", "deny"),
+    ("cat > docs/eval.md <<'EOF'\nthen docker push x\nand sudo reboot now\nEOF", "allow"),
     ("eval \"$(cat <<EOF\nsudo reboot now\nEOF\n)\"", "ask"),
     ("bash \\\n<<EOF\nsudo reboot now\nEOF", "ask"),
     ("cat <<EOF |\u00a0bash\nsudo reboot now\nEOF", "ask"),
@@ -796,6 +806,7 @@ TESTS += [
     ("cat <<EOF | grep x\nsudo reboot now\nEOF", "allow"),
     # a variable set in front of a command does not hide it
     ("X=1 sudo ls", "ask"),
+    ("X=\"a b\" Y='c d' sudo ls", "ask"),
     ("A=1 B='2' sudo ls", "ask"),
     ("X=$(date) sudo ls", "ask"),
     ("X=1 \\\n sudo ls", "ask"),
@@ -824,6 +835,9 @@ TESTS += [
     ("crontab -l > /tmp/cron.bak 2>&1", "allow"),
     ("crontab -l >/dev/null -r", "ask"),
     ("crontab -l 2>&1 -r", "ask"),
+    ("crontab -l &>/dev/null -r", "ask"),
+    ("crontab -l &>/dev/null", "allow"),
+    ("crontab -l & ls", "allow"),
     ("crontab", "ask"),
     ("crontab -", "ask"),
     ("crontab -e", "ask"),
@@ -844,6 +858,7 @@ TESTS += [
     ("env | cut -d= -f1,2", "ask"),
     ("env | cut -d= -f2", "ask"),
     ("env | cut -d= -f1 >/dev/null --complement", "ask"),
+    ("env | cut -d= -f1 &>/dev/null --complement", "ask"),
     ("env | cut -d= -f1-", "ask"),
     ("env | cut -d= -f1 --complement", "ask"),
     ("env | cut -d= -f\u0661", "ask"),
@@ -1112,6 +1127,16 @@ def stack_tests():
             (f"docker volume rm {me}_db\u00a0proj_db", own, "ask"),
             (f"docker volume rm {me}_db 'proj_db'", own, "ask"),
             (f"docker compose -p {me} `echo -p proj` down -v", own, "ask"),
+            # what follows a heredoc marker, a comment or an escaped backslash is still a command
+            (f"docker volume rm {me}_db && cat <<EOF > n.txt && docker compose -p proj down -v\nx\nEOF", own, "ask"),
+            (f"docker volume rm {me}_db; cat <<EOF > n.txt; docker volume rm proj_db\nx\nEOF", own, "ask"),
+            (f"docker volume rm {me}_db; cat <<EOF > n.txt\nx\nEOF", own, "allow"),
+            (f"docker volume rm {me}_db # old \\\ndocker volume rm proj_db", own, "ask"),
+            (f"docker volume rm {me}_db; echo x \\\\\ndocker volume rm proj_db", own, "ask"),
+            (f"docker volume rm {me}_db; echo 'x \\\n'; docker volume rm proj_db", own, "ask"),
+            (f"docker volume rm {me}_db & docker volume rm proj_db", own, "ask"),
+            (f"docker volume rm {me}_db # done", own, "allow"),
+            (f"DOCKER_\\\nHOST=ssh://h; {down}", own, "ask"),
             (f"docker volume rm {me}_{{db,x}} proj_db", own, "ask"),
             (f"docker volume rm {me}_db; docker volume rm proj_db", own, "ask"),
             (f"{down}; docker compose -p proj down -v", own, "ask"),
