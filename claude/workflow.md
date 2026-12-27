@@ -56,7 +56,7 @@ Every issue has two independent ratings: Size is how much work it is, Risk is ho
 - A docs-only or text-only change skips `code-reviewer`, in every project. The block's "Skip review" line adds kinds of PR that skip all gates.
 - A project whose plans stop on fewer ratings has a `**Plan stops:**` line in its block. It names each rating with its axis ("Hi risk or Lg size"); text after the first ";" and anything after "not", "except" or "unless" is commentary. `none` counts only in a level 3 project.
 - `po-reviewer` on the plan runs only when the plan stops. An issue that skips the stop keeps every other gate in its row, `po-reviewer` on the finished branch included.
-- In batch mode, `batch-mode.md` sets who approves the plan and which review gates and rounds run.
+- In a batch-mode project, "Batch mode" below says who approves the plan, and `batch-mode.md` says which review gates and rounds run instead of these.
 - Apply the adjustments that come with an approval before implementing.
 - The effort is set when the thread starts. When `change-ledger start` warns that a Hi or Lg change runs below high, say so at the top of the plan. Without that warning, never ask Filipe to confirm your effort.
 

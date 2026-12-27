@@ -104,7 +104,7 @@ Then the folded record: `<details><summary>Ledger record: rating, checks, review
 - the "Questions and decisions" section, with each reviewer's final verdict as its last reviewer line, or which gates were skipped and why;
 - `</details>` as the last line of the file.
 
-**Issue links.** `Closes #<N>` for each GitHub issue the PR completes, `Refs #<N>` for one it only advances; under `epics` also the `Part of #<epic>` or `Closes #<epic>` line that `start` prints, and in a T3 thread link both the issue and the PR (`link_issue`, `link_pull_request`). Without the lines `start` printed, `finish` fails and records nothing. A PR that deliberately links no issue passes `--no-issue-link "<why>"` and has a `No issue link: <why>` line. Under `none` there is no such check.
+**Issue links.** `Closes #<N>` for each GitHub issue the PR completes, `Refs #<N>` for one it only advances; under `epics` also the `Part of #<epic>` or `Closes #<epic>` line that `start` prints, and in a T3 thread link both the issue and the PR (`link_issue`, `link_pull_request`). Without its `Closes` or `Refs` line, and under `epics` the epic's, `finish` fails and records nothing. A PR that deliberately links no issue passes `--no-issue-link "<why>"` and has a `No issue link: <why>` line. Under `none` there is no such check.
 
 **Every push.** Use conventional commits. Push the branch only when `git diff --stat origin/main...HEAD` lists the issue's files alone. Once the PR exists, check first that it is still open (`gh pr view <N> --json state -q .state | grep -qx OPEN && git push`); if it has merged, start a follow-up branch from `origin/main`.
 
