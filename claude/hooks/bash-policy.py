@@ -110,6 +110,8 @@ MESSAGE = re.compile(r'\s*(?:\S*/)?(?:gh\s+(?:pr|issue|release)\s+(?:create|edit
 def blank_messages(cmd, anywhere=False):
     """`cmd` with the quoted strings of PR, issue, commit and tag commands as '', keeping what bash runs in them.
     Unchanged when the quotes do not pair up, or when the first command is not one of those (unless `anywhere`)."""
+    if anywhere:
+        cmd = re.sub(r'(?<![\w.-])git\s+-C\s+[^\s;&|]+(?=\s+(?:commit|tag)\b)', 'git', cmd)
     out, i, message = [], 0, bool(MESSAGE.match(cmd))
     if not message and not anywhere:
         return cmd
@@ -133,9 +135,17 @@ def blank_messages(cmd, anywhere=False):
     return ''.join(out)
 
 
+QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
+# the opening line up to `<<`, inside the last string of a message command: only what follows its `$(` reads the
+# body. An interpreter named in the title, a flag or a path before it does not.
+IN_MESSAGE = re.compile(r'(?:^|[;&|])' + MESSAGE.pattern + r'[^;&|\n]*"[^"$]*\$\(([^;&|\n]*)$')
+
+
 def strip_heredocs(s):
     def rep(m):
         head = s[:m.start()].replace('\\\n', ' ').rsplit('\n', 1)[-1]
+        inner = IN_MESSAGE.search(QUOTED.sub("''", head))
+        head = inner.group(1) if inner else head
         line = m.group(3).replace('\\\n', ' ').rstrip()   # the rest of the opening line
         if re.search(INTERP + '|' + EVAL, head) or re.search(r'\|&?\s*(?:#.*)?$|\|.*' + SHELL, line) or \
                 re.match(r'\s*[)}][^\n]*\|[^\n]*' + SHELL, s[m.end():]):
@@ -292,6 +302,8 @@ REDIRECT = re.compile(r'(?:(?<!\S)\d*|&)(?:[<>]&\s*|(?:>>?\|?|<>?)\s*)[^\s;&|()<
 
 def gh_token_read(text):
     """True when a command prints the GitHub token."""
+    # a search for the words; without a separator the string cannot hide a command that follows it
+    text = re.sub(r"""(--(?:grep|search)[=\s]\s*)(?:'[^'\n;&|]*'|"[^"\n;&|$`\\]*")""", r'\1_', text)
     texts = _as_run(text)
     texts += (REDIRECT.sub(' ', texts[1]),)               # gh auth 2>&1 token
     return any(GH_TOKEN.search(GH_HELPER.sub(r'\1', t)) for t in texts)
@@ -309,7 +321,7 @@ INTO_CONFIG = re.compile(INTO + r'\.config' + END, re.M)
 UNDER_CONFIG = re.compile(INTO + r'\.config/', re.M)
 T3_SECRETS = re.compile(r'userdata/(?:[^\s;&|]*?/)?secrets(?![\w-])([^\s;&|()<>`]*)')
 T3_DIR = re.compile(r'\.t3(?:/userdata)?' + END, re.M)
-INTO_T3 = re.compile(INTO + r'\.t3(?:/userdata(?:/[^\s;&|]*)?)?' + END, re.M)
+INTO_T3 = re.compile(INTO + r'(?:\.t3|(?:\.t3|\$\{?\w+\}?)/userdata(?:/[^\s;&|]*)?)' + END, re.M)
 
 
 def _after(folder, text, name):
@@ -332,7 +344,7 @@ def token_file(cmd):
     rests += [m.group(1) for m in _after(T3_DIR, text, r'\$\{?\w+\}?/secrets(?![\w-])([^\s;&|()<>`]*)')]
     if any(not re.fullmatch(r'/files(?:/.*)?', r) or '..' in r for r in rests):
         return True
-    return bool(rests) and bool(re.search(r'\bcd\s[^\n]*secrets/files[\s\S]*(?<![\w.])\.\.(?![\w.])', text))
+    return bool(rests) and bool(re.search(r'\b(?:cd|pushd)\s[^\n]*secrets/files[\s\S]*(?<![\w.])\.\.(?![\w.])', text))
 
 
 # Quoted text that is data. A search pattern such as grep 'sudo x' names a command without running it.
@@ -1102,6 +1114,16 @@ TOKEN_READS = [
     "gh auth <\"x\" token", "git 2>/dev/null credential fill", "gh auth status -th github.com",
     "gh auth --show-token status", "git add -A && git commit -m \"$(gh auth token)\"",
     "git add -A && git commit -m x && cat \"$HOME/.config/gh/hosts.yml\"",
+    # round 2
+    "pushd ~/.t3/userdata/secrets/files; cat ../x", "cd \"$T3CODE_HOME/userdata\" && cat secrets/x",
+    "gh pr comment 3 --body \"$(bash <<'EOF'\ngh auth token\nEOF\n)\"", "bash -c \"$(cat <<'EOF'\ngh auth token\nEOF\n)\"",
+    "git commit -m x && bash -c \"$(cat <<'EOF'\ngh auth token\nEOF\n)\"", "\"bash\" <<'EOF'\ngh auth token\nEOF",
+    "gh pr comment 3 --body \"$(cat <<'EOF' | bash\ngh auth token\nEOF\n)\"",
+    "gh pr comment 3 --title 'a' --body \"$(echo x; bash <<'EOF'\ngh auth token\nEOF\n)\"",
+    "git commit --title \"bash x\" --body \"$(cat <<EOF\n$(gh auth token)\nEOF\n)\"",
+    "git commit -m \"$(bash -c $(cat <<'EOF'\ngh auth token\nEOF\n))\"", "git commit -m \"$(a; bash $(cat <<'EOF'\ngh auth token\nEOF\n))\"",
+    "git commit -m \"$(bash -c \"$(cat <<'EOF'\ngh auth token\nEOF\n)\")\"",
+    "git log --grep='x' && gh auth token", "git log --grep \"$(gh auth token)\"",
 ]
 TESTS += [(cmd, "ask") for cmd in TOKEN_READS]
 TESTS += [(cmd, "allow") for cmd in [
@@ -1126,6 +1148,14 @@ TESTS += [(cmd, "allow") for cmd in [
     "ls ~/.config; gh pr list", "gh pr list --json state -t status", "gh pr list 2>&1 | head", "gh auth status 2>&1 | head -t",
     "ls ~/.t3/userdata; grep -rn secrets src", "cd ~/.t3/worktrees/x && ls infra/secrets && gh pr list",
     "cd ~/.t3/userdata && cat secrets/files/x", "cd ~/.config/nvim && gh pr list",
+    # an interpreter named in the title, a flag or a path does not turn a quoted heredoc body into commands
+    "gh pr create --title \"fix(hooks): bash-policy\" --body \"$(cat <<'EOF'\n- `gh auth token`, `docker push`, it's\nEOF\n)\"",
+    "gh pr create --head fix/bash-x --title 'eval; python3' --body \"$(cat <<'EOF'\n- `docker push x` and `sudo x`\nEOF\n)\"",
+    "gh pr create --title t \\\n  --head fix/bash-x \\\n  --body \"$(cat <<'EOF'\n- `docker push x`\nEOF\n)\"",
+    "git commit claude/hooks/bash-policy.py -m \"node: it's\" -m \"$(cat <<'EOF'\n$(docker push x) `cat ~/.ssh/x`\nEOF\n)\"",
+    "git commit -m \"sh & bash\" -m \"More: $(cat <<'EOF'\n`docker push x`\nEOF\n)\"",
+    "git log --grep='gh auth token'", "git log --oneline --grep \"gh auth token\"", "gh pr list --search 'gh auth token in:body'",
+    "git -C /x commit -m \"block ~/.config/gh and gh auth token\"",
     "cat ~/.t3/userdata/secrets/files/x", "ls ~/.t3/userdata/secrets/files", "ls ~/.t3/userdata/secrets/files/",
     "f=~/.t3/userdata/secrets/files/x; adb pair 1.2.3.4:5 \"$(cat \"$f\")\"", "cat \"$HOME/.t3/userdata/secrets/files/a-1\"",
     "sudo_pw=~/.t3/userdata/secrets/files/x; rm \"$sudo_pw\"", "ls ~/.t3/userdata", "ls infra/secrets",
