@@ -29,7 +29,7 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 
 | Guard | Covers | If it fails |
 | --- | --- | --- |
-| `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, uploads and `rm` of `/` or `~`. Asks for data loss, force pushes, `sudo`, `.env` and credential reads | Its own error asks. If the file is missing or times out, only the settings rules are left |
+| `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, uploads and `rm` of `/` or `~`. Asks for data loss, force pushes, `sudo`, and reads of `.env`, `~/.ssh`, `~/.aws` and Claude's credentials | Its own error asks. If the file is missing or times out, only the settings rules are left |
 | The same hook, on connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts) | Reading, drafting and editing are free. Sending, sharing, publishing to others, deleting, calendar changes and any unknown tool ask, in every permission mode | The settings `ask` rules still cover the known send, share and delete tools, but not unknown tools or a call that is risky only because of its input |
 | `permissions` in `~/.claude/settings.json` | Denies reading secrets with the Read tool. Asks for a short list of destructive commands, even when the hook allows | No second check on the Read tool |
 | Claude Code's own checks | Edits to protected folders such as `.git` and `.claude`: ask in auto-accept-edits, go to the classifier in auto mode | Not made in full access |
@@ -40,7 +40,8 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 
 - **An agent or a person set on getting around the rules.** The hook reads command text. A script, a `make` target, an alias or an encoded string can hide anything from it. It is a guard rail, not a sandbox.
 - **Data in the URL of a GET request,** by `curl`, WebFetch or a spreadsheet formula. Blocking it would block reading the web.
-- **Edits to a Doc or Sheet that is already shared.** Others see them at once, and the tool's input does not say it is shared.
+- **Edits to a Doc or Sheet that is already shared.** Others see them at once, and the tool's input does not say it is shared. The same goes for a page republished in the thread that made it, if it was shared in between.
+- **Shell reads of `gh`'s and T3's own files,** and `gh auth token`. Only the Read tool is denied `~/.config/gh`. `env | cut -d= -f1` is free too, and prints the later lines of a multi-line value.
 - **Tools outside the list above:** T3 Code's own tools (its preview browser could press a Send button), other MCP servers, other providers' agents, and claude.ai chats.
 - **A compromised dependency, PC or account.** Agents run with Filipe's rights, so no rule here would hold.
 

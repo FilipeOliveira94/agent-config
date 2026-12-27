@@ -40,7 +40,7 @@ import json, os, re, shlex, sys
 
 # Text passed as data (heredoc bodies, PR/issue/commit message strings) is not a command:
 # strip it before checking, so a PR body with URLs or examples doesn't trip the network rules.
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?=\n|$)", re.S)
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1((?:\\\n|[^\n])*)\n.*?\n\s*\2\s*(?=\n|$)", re.S)
 INTERP = r'\b(?:bash|sh|zsh|python3?|node|ssh|psql|mysql|sqlite3|duckdb)\b'
 
 
@@ -50,8 +50,10 @@ SHELL = r'(?<![\w.-])(?:ba|z|da|k)?sh(?![\w.-])'
 
 def strip_heredocs(s):
     def rep(m):
-        head = s[:m.start()].rsplit('\n', 1)[-1]
-        if re.search(INTERP, head) or re.search(r'\|.*' + SHELL, m.group(0).split('\n', 1)[0]):
+        head = s[:m.start()].replace('\\\n', ' ').rsplit('\n', 1)[-1]
+        line = m.group(3).replace('\\\n', ' ').rstrip()   # the rest of the opening line
+        if re.search(INTERP + r'|\beval\b', head) or line.endswith('|') or re.search(r'\|.*' + SHELL, line) or \
+                re.match(r'\s*[)}][^\n]*\|[^\n]*' + SHELL, s[m.end():]):
             return m.group(0)   # heredoc fed to an interpreter is code: keep it
         return '<<HEREDOC'
     return HEREDOC.sub(rep, s)
@@ -86,8 +88,10 @@ DENY = [
     (re.compile(r'\|\s*(?:ssh|nc|ncat|netcat|socat)\b'), "piping local data into a network command"),
 ]
 DOCKER_DATA = c(r'docker(?:\s+compose|-compose)?\s+(?:\S+\s+)*(?:system\s+prune|volume\s+(?:rm|prune)|down\s+(?:\S+\s+)*(?:-v\b|--volumes))')
-# `env | cut -d= -f1`: variable names, no values
-ENV_NAMES = r'''\s*cut\s+-d\s*['"]?=['"]?\s+-f\s*1\s*(?:$|[;&|)\n]|\d?>|['"]\s*(?:$|[;&|)\n]))'''
+# the command ends here: nothing but output redirects may follow
+ENDS = r'(?:\s*\d?>>?\s*(?:&\d|[^\s;&|()<>`]+))*\s*(?:$|[;&|)\n])'
+# `env | cut -d= -f1`: variable names (and the later lines of a multi-line value, which hold no `=`)
+ENV_NAMES = r'''\s*cut\s+-d\s*['"]?=['"]?\s+-f\s*1(?:['"]\s*(?:$|[;&|)\n])|''' + ENDS + ')'
 ASK = [
     # destructive / irreversible
     (c(r'(?:shred|mkfs\S*|wipefs|fdisk|parted)\s') , "disk/file wiping command"),
@@ -102,7 +106,7 @@ ASK = [
     (c(r'sudo(?=\s+[-\w/$"\'])'), "sudo"),
     (DOCKER_DATA, "deleting docker volumes/data"),
     (c(r'docker\s+login\b'), "docker login (credentials)"),
-    (c(r'crontab\b(?!\s+-l\s*(?:$|[;&|)\n]|\d?>))'), "crontab"),
+    (c(r'crontab\b(?!\s+-l' + ENDS + ')'), "crontab"),
     (c(r'(?:printenv|env|export\s+-p|set)\s*(?:$|[;&>]|\|(?!\s*(?:grep|rg|egrep|wc)\b|' + ENV_NAMES + '))'), "environment dump"),
 ]
 # secrets via shell; read in the full text, quoted paths included (.env files: env_file_read below)
@@ -178,7 +182,7 @@ def env_file_read(cmd):
 # Anything doubtful (a shell or eval in the command, a heredoc, a command built at run time, quotes that do not
 # pair up) skips nothing, so the ASK rules read the full text as before.
 RUNS_TEXT = re.compile(
-    SHELL + r'|\beval\b|(?:^|\s)(?:source|\.)\s+<\(|'
+    SHELL + r'|\beval\b|(?:^|\s)(?:source|\.)\s+<\(|/dev/(?:stdin|fd)\b|\|\s*(?:at|batch)\b|\benv\s[^;&|\n]*-\w*[Ss]|'
     r'(?:^|[;&|(\n{]|\b(?:then|do|else|sudo|time|nohup|exec|command|env)\s)\s*["\']?(?:\$\(|\$\{?\w|`)', re.M)
 TOKEN = re.compile(
     r"\\.|(?<![^\s;&|()])#[^\n]*|\$'(?:\\.|[^'\\])*'|'[^']*'|\"(?:\\.|[^\"\\])*\""
@@ -186,7 +190,7 @@ TOKEN = re.compile(
 SUBST = re.compile(r'\$\(|`')
 # awk that can run a command, or that takes its program from elsewhere
 AWK_RUNS = re.compile(r'system|getline|@|(?<!\|)\|(?!\|)|\s-[a-zA-Z]*f|\s--')
-SED_S = re.compile(r's([|/#,])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[gpiI0-9]*', re.S)
+SED_S = re.compile(r's([|/#,])(?:\\.|(?!\1)[^\\])*\1(?:\\.|(?!\1)[^\\])*\1[gpiI0-9]*', re.S)
 
 
 def segments(cmd):
@@ -360,8 +364,8 @@ def batch_merge(raw_cmd, ctx):
 T3_WORKTREES = os.path.expanduser('~/.t3/worktrees')
 T3_FOLDER = re.compile(r'[a-z0-9][a-z0-9_-]*-[0-9a-f]{16}')
 COMPOSE_FILE = re.compile(r'(?:docker-)?compose(?:\.override)?\.ya?ml')
-# what could point the command at another engine, project or folder
-ELSEWHERE = re.compile(r'DOCKER_|COMPOSE_|CDPATH|\bcontext\b|\b(?:pushd|popd|chroot)\b|<<(?!HEREDOC)')
+# what could point the command at another engine, project or folder, or add words to it (a backtick)
+ELSEWHERE = re.compile(r'DOCKER_|COMPOSE_|CDPATH|\bcontext\b|\b(?:pushd|popd|chroot)\b|<<(?!HEREDOC)|`')
 ENV_ELSEWHERE = re.compile(r'^\s*(?:export\s+)?(?:COMPOSE_FILE|DOCKER_HOST|DOCKER_CONTEXT)\s*=', re.M)
 
 
@@ -601,8 +605,9 @@ def _shares_or_deletes(tool, args):
         return "unknown kind of object in a doc" if name == 'create' and not args['object'] else None
     if name == 'publish_files':
         return "removes files from an artifact" if args.get('remove') or args.get('mode') == 'replace' else None
-    if name == 'db_write':
-        deletes = any(op.get('op') not in ('set', 'merge', 'update') for op in _dicts(args['ops']))
+    if name in ('db_write', 'db_write_files'):
+        ops = _dicts(args['ops' if name == 'db_write' else 'files'])
+        deletes = any(op.get('op') not in ('set', 'merge', 'update') for op in ops)
         return "deletes from an artifact's database" if deletes else None
     return None
 
@@ -774,6 +779,34 @@ TESTS += [
     ("sed -ne 's/.*/x; sudo reboot now/' --expression=e a", "ask"),
     ("sed -f x.sed -e 's/.*/x; sudo reboot now/' a", "ask"),
     ("sed \"s/.*/x; sudo reboot now/$F\" a", "ask"),
+    ("sed 's/a\\\\/x; sudo reboot now/e;#/' f", "ask"),        # `\\\\` is a backslash: the next / ends the pattern
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | . /dev/stdin", "ask"),
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | at now", "ask"),
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | xargs -I{} env -S '{}'", "ask"),
+    # a heredoc that a shell reads is code
+    ("cat <<EOF | \\\nbash\nsudo reboot now\nEOF", "ask"),
+    ("cat <<EOF |\nsudo reboot now\nEOF\nbash", "ask"),
+    ("cat <<'EOF' | /bin/sh -s\nsudo reboot now\nEOF", "ask"),
+    ("cat <<EOF | \"bash\"\nsudo reboot now\nEOF", "ask"),
+    ("(cat <<EOF\nsudo reboot now\nEOF\n) | bash", "ask"),
+    ("eval \"$(cat <<EOF\nsudo reboot now\nEOF\n)\"", "ask"),
+    ("bash \\\n<<EOF\nsudo reboot now\nEOF", "ask"),
+    ("cat <<EOF |\u00a0bash\nsudo reboot now\nEOF", "ask"),
+    ("cat <<EOF > notes.sh.md\nsudo reboot now\nEOF", "allow"),
+    ("cat <<EOF | grep x\nsudo reboot now\nEOF", "allow"),
+    # a variable set in front of a command does not hide it
+    ("X=1 sudo ls", "ask"),
+    ("A=1 B='2' sudo ls", "ask"),
+    ("X=$(date) sudo ls", "ask"),
+    ("X=1 \\\n sudo ls", "ask"),
+    ("ls\nX=1 sudo ls", "ask"),
+    ("X=\u0661 sudo ls", "ask"),
+    ("X=1 bash -c 'sudo ls'", "ask"),
+    ("X=1 bash <<EOF\nsudo ls\nEOF", "ask"),
+    ("COMPOSE_PROJECT_NAME=x docker compose down -v", "ask"),
+    ("X=1 rm -rf ~", "deny"),
+    ("X=1 docker push y", "deny"),
+    ("X=1 ls", "allow"),
     ("rg --pre 'sudo x' a f", "ask"),
     ("find . -exec 'sudo x' rm {} +", "ask"),
     ("xargs 'sudo x' rm < list", "ask"),
@@ -788,6 +821,9 @@ TESTS += [
     ("crontab -l", "allow"),
     ("crontab -l 2>/dev/null | grep -v x", "allow"),
     ("crontab -l; ls", "allow"),
+    ("crontab -l > /tmp/cron.bak 2>&1", "allow"),
+    ("crontab -l >/dev/null -r", "ask"),
+    ("crontab -l 2>&1 -r", "ask"),
     ("crontab", "ask"),
     ("crontab -", "ask"),
     ("crontab -e", "ask"),
@@ -807,6 +843,7 @@ TESTS += [
     ("docker exec c sh -c 'env | cut -d= -f1'", "allow"),
     ("env | cut -d= -f1,2", "ask"),
     ("env | cut -d= -f2", "ask"),
+    ("env | cut -d= -f1 >/dev/null --complement", "ask"),
     ("env | cut -d= -f1-", "ask"),
     ("env | cut -d= -f1 --complement", "ask"),
     ("env | cut -d= -f\u0661", "ask"),
@@ -1067,6 +1104,14 @@ def stack_tests():
             (f"docker volume rm {me}", own, "ask"),
             (f"docker volume rm {me}_db proj_db", own, "ask"),
             (f"docker volume rm {me}_db $V", own, "ask"),
+            (f"docker volume rm {me}_db `docker volume ls -q`", own, "ask"),
+            (f"docker volume rm {me}_db `cat vols.txt`", own, "ask"),
+            (f"docker volume rm {me}_db $(cat vols.txt)", own, "ask"),
+            (f"docker volume rm {me}_db <(cat vols.txt)", own, "ask"),
+            (f"docker volume rm {me}_db \\\n proj_db", own, "ask"),
+            (f"docker volume rm {me}_db\u00a0proj_db", own, "ask"),
+            (f"docker volume rm {me}_db 'proj_db'", own, "ask"),
+            (f"docker compose -p {me} `echo -p proj` down -v", own, "ask"),
             (f"docker volume rm {me}_{{db,x}} proj_db", own, "ask"),
             (f"docker volume rm {me}_db; docker volume rm proj_db", own, "ask"),
             (f"{down}; docker compose -p proj down -v", own, "ask"),
@@ -1109,9 +1154,9 @@ TOOL_TESTS = [(p + t, {}, want) for p, want, names in [
                   "read_all_comments read_declaration list_artifacts list_assets list_files list_types describe_type "
                   "describe_capabilities db_get db_list db_query db_profiles db_rules_get db_usage db_whoami "
                   "publish_version publish_files edit_version create_from_type copy_file copy_asset upload_asset "
-                  "db_write_files db_str_replace pin_artifact unpin_artifact watch unwatch"),
+                  "db_str_replace pin_artifact unpin_artifact watch unwatch"),
     (CA, "ask", "delete_artifact delete_asset reply_comment reply_shared_comment resolve_comment declare_capabilities "
-                "db_write brand_new_tool"),
+                "db_write db_write_files brand_new_tool"),
     ("mcp__claude_ai_New_Server__", "ask", "read anything"),
 ] for t in names.split()]
 TOOL_TESTS += [
@@ -1144,6 +1189,8 @@ TOOL_TESTS += [
     (CA + "publish_files", {"files": [{"as": "index.html"}], "slug": "s", "mode": "replace"}, "ask"),
     (CA + "db_write", {"slug": "s", "ops": [{"op": "set", "path": "a/b", "data": {}}]}, "allow"),
     (CA + "db_write", {"slug": "s", "ops": "[{\"op\": \"delete\"}]"}, "ask"),
+    (CA + "db_write_files", {"slug": "s", "files": [{"op": "set", "path": "a/b", "file_path": "/x"}]}, "allow"),
+    (CA + "db_write_files", {"slug": "s", "files": [{"op": "delete", "path": "a/b"}]}, "ask"),
     (CD + "batch", {"batch": "[{\"verb\": \"delete\"}]"}, "ask"),
     (CA + "db_write", {"slug": "s", "ops": [{"op": "set", "path": "a/b"}, {"op": "delete", "path": "a/c"}]}, "ask"),
     # the built-in Artifact tools
@@ -1178,6 +1225,8 @@ def mode_tests():
              ("Bash", sh("sudo ls"), "auto", "ask"), ("Bash", sh("docker push x"), "auto", "deny"),
              ("Bash", sh("gh pr merge 3 --merge"), "auto", "deny"),
              (GM + "create_draft", {}, "auto", None), (GM + "send_message", {}, "auto", "ask"),
+             ("Bash", sh("ls"), "plan", "allow"), ("Monitor", sh("ls"), "plan", None),
+             (GS + "update_values", {}, "plan", None), (GM + "send_message", {}, "plan", "ask"),
              ("Read", {}, "default", None), ("BashOutput", {}, "default", None), ("Skill", {}, "default", None),
              ("mcp__t3-code__t3_thread_send", {}, "bypassPermissions", None),
              # input the hook cannot read asks
@@ -1237,8 +1286,10 @@ def handle(raw):
             result = connected(tool, args)
         else:
             return None
-        # In auto mode an allow would skip the classifier, so stay silent and let it judge the call.
-        if result[0] == "allow" and data.get("permission_mode") == "auto" and not coordinator_merge:
+        # In auto mode an allow would skip the classifier, so stay silent and let it judge the call. In plan mode
+        # an allow could let a tool other than Bash write while a plan is still being made.
+        mode = data.get("permission_mode")
+        if result[0] == "allow" and not coordinator_merge and (mode == "auto" or mode == "plan" and tool != "Bash"):
             return None
         return result
     except Exception as err:
