@@ -107,12 +107,12 @@ def run_parts(text):
 MESSAGE = re.compile(r'\s*(?:\S*/)?(?:gh\s+(?:pr|issue|release)\s+(?:create|edit|comment|review)|git\s+(?:commit|tag))\b')
 
 
-def blank_messages(cmd):
+def blank_messages(cmd, anywhere=False):
     """`cmd` with the quoted strings of PR, issue, commit and tag commands as '', keeping what bash runs in them.
-    Unchanged when the quotes do not pair up, or when the first command is not one of those."""
-    if not MESSAGE.match(cmd):
+    Unchanged when the quotes do not pair up, or when the first command is not one of those (unless `anywhere`)."""
+    out, i, message = [], 0, bool(MESSAGE.match(cmd))
+    if not message and not anywhere:
         return cmd
-    out, i, message = [], 0, True
     while i < len(cmd):
         ch, stop, text = cmd[i], i + 1, None
         if ch == '\\':
@@ -279,8 +279,7 @@ FLAGS = r'(?:-\S+\s+(?:[^-\s]\S*\s+)?)*'                  # flags, each with or 
 GH_AUTH = r'(?<![\w.-])gh\s+' + FLAGS + r'auth\s+' + FLAGS
 GH_TOKEN = re.compile(
     GH_AUTH + r'(?:(?:token|git-credential)(?![\w-])|\S*[$`{])|'       # or a subcommand built at run time
-    + GH_AUTH + r'status\b[^;&|\n]*\s(?:-a*t|--show-token)|'
-    r'(?<![\w.-])gh\s[^;&|\n]*?\s-a*t\s+(?:auth\s+)?status\b|'
+    r'(?<![\w.-])gh\s+' + FLAGS + r'auth(?=\s[^;&|\n]*\bstatus\b)[^;&|\n]*\s(?:-a*t|--show-token)|'
     r'(?<![\w.-])gh\s+' + FLAGS + r'config\s+' + FLAGS + r'get\b[^;&|\n]*\boauth_token\b|'
     r'(?:\$\w+|[)}`])\s+auth\s+' + FLAGS + r'token(?![\w-])|'            # $G auth token
     r'(?<![\w.-])git(?:\s+' + FLAGS + r'|-)credential(?:-[\w.-]+)?\s+' + FLAGS + r'(?:fill|get)\b')
@@ -288,18 +287,35 @@ GH_TOKEN = re.compile(
 GH_HELPER = re.compile(r'(helper[=\s]\s*["\']?)!(?:/[\w./-]*/)?gh\s+auth\s+git-credential(?!\s+get\b)')
 
 
+REDIRECT = re.compile(r'(?:(?<!\S)\d*|&)(?:[<>]&\s*|(?:>>?\|?|<>?)\s*)[^\s;&|()<>`]+')
+
+
 def gh_token_read(text):
     """True when a command prints the GitHub token."""
-    return any(GH_TOKEN.search(GH_HELPER.sub(r'\1', t)) for t in _as_run(text))
+    texts = _as_run(text)
+    texts += (REDIRECT.sub(' ', texts[1]),)               # gh auth 2>&1 token
+    return any(GH_TOKEN.search(GH_HELPER.sub(r'\1', t)) for t in texts)
 
 
 GH_FILE = re.compile(r'\.config/(?:[^\s;&|]*/)?gh(?![\w-])|(?<![\w.-])gh/hosts\.yml|\$\{?GH_CONFIG_DIR\b|'
                      r'\$\{?XDG_CONFIG_HOME\b[^\s;&|]*/gh(?![\w-])')
 # giving gh's folder to a program loads the token, it does not print it
 GH_DIR_SET = re.compile(r'(?<![\w$])GH_CONFIG_DIR=[\w~./${}-]*/\.config/gh/?(?=[\s;&|)]|$)')
-CONFIG_DIR = re.compile(r'(?:^|[\s/=])\.config/?(?=[\s;&|)]|$)', re.M)
+END = r'/?(?=[\s;&|)]|$)'
+# a command that moves into a folder: a bare name after it may be in there
+INTO = r'(?:\b(?:cd|pushd)\s+(?:-\S+\s+)*|\s-C\s*|--directory[=\s])[^\s;&|]*'
+CONFIG_DIR = re.compile(r'(?:^|[\s/=])\.config' + END, re.M)
+INTO_CONFIG = re.compile(INTO + r'\.config' + END, re.M)
+UNDER_CONFIG = re.compile(INTO + r'\.config/', re.M)
 T3_SECRETS = re.compile(r'userdata/(?:[^\s;&|]*?/)?secrets(?![\w-])([^\s;&|()<>`]*)')
-T3_DIR = re.compile(r'\.t3/userdata/?(?=[\s;&|)]|$)', re.M)
+T3_DIR = re.compile(r'\.t3(?:/userdata)?' + END, re.M)
+INTO_T3 = re.compile(INTO + r'\.t3(?:/userdata(?:/[^\s;&|]*)?)?' + END, re.M)
+
+
+def _after(folder, text, name):
+    """Matches of `name` after the first place where `text` names `folder`."""
+    m = folder.search(text)
+    return list(re.finditer(name, text[m.end():])) if m else []
 
 
 def token_file(cmd):
@@ -307,15 +323,13 @@ def token_file(cmd):
     agents may read: it holds what Filipe enters for them in a T3 card."""
     text = re.sub(r'/(?:\.?/)+', '/', _as_run(cmd)[1])       # what bash sees; // and /./ are /
     text = GH_DIR_SET.sub('', text)
-    if GH_FILE.search(text):
+    if GH_FILE.search(text) or _after(INTO_CONFIG, text, r'(?<![\w.-])gh(?![\w-])') or \
+            _after(UNDER_CONFIG, text, r'\.\./gh(?![\w-])') or \
+            _after(CONFIG_DIR, text, r'(?<![\w./-])gh/|\$\{?\w+\}?/gh(?![\w-])'):
         return True
-    folder = CONFIG_DIR.search(text)                      # cd ~/.config; cat gh/x
-    if folder and re.search(r'(?<![\w.-])gh(?![\w-])', text[folder.end():]):
-        return True
-    folder = T3_DIR.search(text)
     rests = [m.group(1) for m in T3_SECRETS.finditer(text)]
-    if folder:
-        rests += re.findall(r'(?<![\w./-])secrets(?![\w-])([^\s;&|()<>`]*)', text[folder.end():])
+    rests += [m.group(1) for m in _after(INTO_T3, text, r'(?<![\w.-])secrets(?![\w-])([^\s;&|()<>`]*)')]
+    rests += [m.group(1) for m in _after(T3_DIR, text, r'\$\{?\w+\}?/secrets(?![\w-])([^\s;&|()<>`]*)')]
     if any(not re.fullmatch(r'/files(?:/.*)?', r) or '..' in r for r in rests):
         return True
     return bool(rests) and bool(re.search(r'\bcd\s[^\n]*secrets/files[\s\S]*(?<![\w.])\.\.(?![\w.])', text))
@@ -649,6 +663,7 @@ def decide(cmd, ctx=None):
         return "allow", f"Policy: {why}"
 
     cmd = strip_heredocs(cmd)
+    token_text = blank_messages(cmd, anywhere=True)       # git add -A && git commit -m "..."
     cmd = blank_messages(cmd)
 
     for rx, why in DENY:
@@ -677,11 +692,11 @@ def decide(cmd, ctx=None):
     for rx, why in ASK:
         if rx.search(text):
             return "ask", f"Policy check: {why}"
-    if gh_token_read(skip_quoted(cmd)):
+    if gh_token_read(skip_quoted(token_text)):
         return "ask", "Policy check: this prints the GitHub token"
     if SECRET_FILE.search(cmd):
         return "ask", "Policy check: secret/credential file"
-    if token_file(cmd):
+    if token_file(token_text):
         return "ask", "Policy check: the GitHub token's file or T3's own tokens"
     if re.search(r'\b(?:drop|truncate)\s+(?:table|database|schema)\b', cmd, re.I) and SQL_CLIENT.search(cmd):
         return "ask", "Policy check: SQL DROP/TRUNCATE"
@@ -1073,6 +1088,20 @@ TOKEN_READS = [
     "cd ~/.t3/userdata/secrets/files && cat ../x", "cat ~/.t3/userdata/secrets/files/x ~/.t3/userdata/secrets/y",
     "gh pr comment 3 --body \"$(cat ~/.t3/userdata/secrets/x)\"", "cat ~/.t3/userdata/\\\nsecrets/x",
     "bash -c 'cat ~/.t3/userdata/secrets/x'", "cat ~/.t3/userdata/files/../secrets/x",
+    # code-reviewer, round 1: a `cd` first, a redirect between the words
+    "cd ~/.t3/userdata && cat ./secrets/x", "cd ~/.t3/userdata && cat \"$PWD/secrets/x\"",
+    "cd ~/.t3/userdata && base64 ./secrets/*", "cd ~/.t3 && cd userdata && cat secrets/x",
+    "cd ~/.t3 && cd userdata && cp -r secrets /tmp/x", "cd ~/.t3/userdata/logs && cat ../secrets/x",
+    "cd -P ~/.t3/userdata && ls secrets", "pushd ~/.t3/userdata; ls secrets", "tar -C ~/.t3/userdata -cf /tmp/x secrets",
+    "D=~/.t3/userdata; cat $D/secrets/x", "D=~/.t3; cat \"$D/userdata/secrets/x\"",
+    "cd ~/.t3/userdata && cat secrets/files/../x",
+    "cd ~/.config && cat ./gh/config.yml", "cd ~ && cd .config && cp -r gh /tmp/x", "D=~/.config; cp -r $D/gh /tmp/x",
+    "cd ~/.config/nvim && cp -r ../gh /tmp/x", "D=~/.config; cp -r \"${D}/gh\" /tmp/x",
+    "gh auth status 2>&1 --show-token", "gh auth status 2>&1 -t", "gh auth status >/tmp/x -t", "gh auth status &>/tmp/x -t",
+    "gh 2>/dev/null auth token", "gh auth 2>/dev/null token", "gh auth 2>&1 token", "gh >/tmp/x auth token",
+    "gh auth <\"x\" token", "git 2>/dev/null credential fill", "gh auth status -th github.com",
+    "gh auth --show-token status", "git add -A && git commit -m \"$(gh auth token)\"",
+    "git add -A && git commit -m x && cat \"$HOME/.config/gh/hosts.yml\"",
 ]
 TESTS += [(cmd, "ask") for cmd in TOKEN_READS]
 TESTS += [(cmd, "allow") for cmd in [
@@ -1091,6 +1120,12 @@ TESTS += [(cmd, "allow") for cmd in [
     "git commit -m \"a\" && gh pr create --title t --body \"mentions sudo x and gh auth token\"",
     "GH_CONFIG_DIR=~/.config/gh prog", "GH_CONFIG_DIR=\"$HOME/.config/gh\" npm run x", "cat ~/.config/ghostty/config",
     "ls ~/.config", "ls ~/.config/gh-dash", "cat docs/gh/readme.md",
+    # a message that is not the first command, and folders named without reading them
+    "git add -A && git commit -m \"ask before gh auth token\"", "git push && gh pr create --title 'ask for ~/.config/gh' --body x",
+    "git add -A\ngit commit -m 'ask for ~/.t3/userdata/secrets/x'", "mkdir -p ~/.config && gh auth status",
+    "ls ~/.config; gh pr list", "gh pr list --json state -t status", "gh pr list 2>&1 | head", "gh auth status 2>&1 | head -t",
+    "ls ~/.t3/userdata; grep -rn secrets src", "cd ~/.t3/worktrees/x && ls infra/secrets && gh pr list",
+    "cd ~/.t3/userdata && cat secrets/files/x", "cd ~/.config/nvim && gh pr list",
     "cat ~/.t3/userdata/secrets/files/x", "ls ~/.t3/userdata/secrets/files", "ls ~/.t3/userdata/secrets/files/",
     "f=~/.t3/userdata/secrets/files/x; adb pair 1.2.3.4:5 \"$(cat \"$f\")\"", "cat \"$HOME/.t3/userdata/secrets/files/a-1\"",
     "sudo_pw=~/.t3/userdata/secrets/files/x; rm \"$sudo_pw\"", "ls ~/.t3/userdata", "ls infra/secrets",
@@ -1538,7 +1573,8 @@ def watchdog_tests():
     import time
     global decide
     saved, bad = decide, 0
-    cases = [("ls", "ask"), ("gh pr merge 3", "deny"), ('gh pr "mer\\\nge" 3', "deny")]
+    cases = [("ls", "ask"), ("gh pr merge 3", "deny"), ("gh api graphql -f query=enablePullRequestAutoMerge", "deny"),
+             ('gh pr "mer\\\nge" 3', "deny")]
     try:
         decide = lambda cmd, ctx=None: re.match(r"(a+)+$", "a" * 60 + "b")
         for cmd, want in cases:
@@ -1620,7 +1656,7 @@ def guarded(raw, seconds=8):
     try:
         return handle(raw)
     except TooSlow:
-        if 'merge' in re.sub(r'[^a-z]', '', raw.replace('\\\\\\n', '')):
+        if 'merge' in re.sub(r'[^a-z]', '', raw.lower().replace('\\\\\\n', '')):
             return "deny", f"Blocked by policy: {MERGE_WHY}: the check took too long"
         return "ask", "Policy check: the check took too long"
     finally:
