@@ -3,5 +3,8 @@
   "fallbackModel": ["claude-opus-5-6"],
   "modelSettings": {
     "claude-opus-5-6": { "effortLevel": "medium" }
+  },
+  "permissions": {
+    "ask": ["Bash(gh auth token*)"]
   }
 }
