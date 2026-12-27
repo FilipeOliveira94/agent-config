@@ -2,6 +2,8 @@
 
 Filipe's agent setup: the dev workflow, reviewer subagents and skills that every project uses. `install.sh` links them from the live copy, `~/.agents`, into `~/.claude`. The README covers the layout and the install.
 
+What the guards protect, against what, and what is accepted: `docs/SECURITY.md`. Read it before changing a guard or judging a risk.
+
 ## Agent workflow
 
 Language, size and risk, review gates and model policy: `~/.agents/claude/workflow.md` (repo `FilipeOliveira94/agent-config`).

@@ -9,7 +9,8 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `skills/<name>/` | Skills shared by Claude Code and Codex | Linked into `~/.claude/skills/`. Codex reads `~/.agents/skills/` directly |
 | `claude/workflow.md` | Dev workflow: language, roles, Size and Risk rating, review gates, model policy and escalation | Imported by `~/.claude/CLAUDE.md`, so every Claude Code session loads it |
 | `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet) | Linked into `~/.claude/agents/` |
-| `claude/hooks/bash-policy.py` | The PreToolUse hook on every Bash call: denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
+| `claude/hooks/bash-policy.py` | The PreToolUse hook on Bash, Monitor and the connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts): denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
+| `docs/SECURITY.md` | What the guards protect, the realistic threats, what is not defended, and which guard covers what | Read in place |
 | `claude/frameworks/` | Project-management frameworks a project opts into with `**Framework:**`: `epics.md` (and `epics-migration.md`, the migration contract) and `phases.md`; `none` has no file ("Framework" in `workflow.md`) | Read in place from `~/.agents/claude/frameworks/` |
 | `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Written by `tools/repo-starter/` for a new project; copied by hand into an existing one |
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
@@ -40,7 +41,13 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 
 ### Hooks
 
-`~/.claude/settings.json` registers the hook as a `PreToolUse` command on `Bash` (`/home/<you>/.claude/hooks/bash-policy.py`, timeout 10). `install.sh` does not add that entry or edit any permission; the steps below are by hand.
+`~/.claude/settings.json` registers the hook as a `PreToolUse` command (`/home/<you>/.claude/hooks/bash-policy.py`, timeout 10) with the matcher below. The `^(…)$` matters: without it Claude Code matches the pattern anywhere in a tool's name.
+
+```text
+^(Bash|Monitor|Artifact.*|mcp__claude_ai_.*|mcp__claude-artifacts__.*)$
+```
+
+`install.sh` does not add that entry or edit any permission; the steps below are by hand.
 
 PR merges are decided by the hook alone, so `settings.json` must not deny `Bash(gh pr merge*)`: a settings deny wins over the hook's allow and would block a batch-mode coordinator. It does deny the T3 MCP merge tool, which the Bash hook never sees. The hook allows one merge form, `gh pr merge <n> --merge` typed alone by a batch-mode coordinator ("Batch mode" in `workflow.md`), and denies every other, including the reshaped and hidden ones (`gh api` merges, merge-queue, merges in quotes or heredocs) and any command whose text only mentions a merge. One-time setup, on a machine where the hook was a plain file:
 
@@ -49,11 +56,13 @@ PR merges are decided by the hook alone, so `settings.json` must not deny `Bash(
 3. In `~/.claude/settings.json` under `permissions.deny`, remove `"Bash(gh pr merge*)"` and make sure `"mcp__t3-code__pull_request_merge"` is listed.
 4. Check: `~/.claude/hooks/bash-policy.py --test` ends with `N/N passed`, and `readlink ~/.claude/hooks/bash-policy.py` points into `~/.agents/claude/hooks/`.
 
-The hook runs on every Bash call, so open sessions use the new file at once. Restart a session (the batch-mode coordinator in particular) to load the changed `settings.json`.
+The hook runs on every matching call, so open sessions use the new file at once. Restart a session (the batch-mode coordinator in particular) to load the changed `settings.json`.
 
 Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/main` (or `origin/master`) ref has a `- **Batch mode` line in its "Agent workflow" section. The hook reads that local ref, so after the PR that removes the line merges, the allowance lasts until that main checkout fetches: pull (or fetch) it.
 
-The merge rule is a guard rail against mistakes, not a security boundary. It cannot see a PR's risk: which PRs may merge (Lo and Med, or Hi in a level 3 project) is the coordinator's rule, and a Hi PR merged by mistake is not blocked. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), a main-session thread that `cd`s into the batch-mode main checkout (the hook checks where the command runs, not which thread runs it), or an agent that clones a batch-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook.
+`permissions.ask` in `~/.claude/settings.json` is a backstop for when the hook is missing or times out, and it beats the hook's allow. Keep there the connected tools that always send, share or delete. Leave out `Bash(crontab*)`, `Bash(docker volume rm*)` and `Bash(dd *)`: they would ask again about calls the hook allows.
+
+The merge rule is a guard rail against mistakes, not a security boundary. It cannot see a PR's risk: which PRs may merge (Lo and Med, or Hi in a level 3 project) is the coordinator's rule, and a Hi PR merged by mistake is not blocked. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), a main-session thread that `cd`s into the batch-mode main checkout (the hook checks where the command runs, not which thread runs it), or an agent that clones a batch-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook. These gaps are not accepted: closing them is planned ("Not stopped yet, planned" in `docs/SECURITY.md`).
 
 ## Skills
 
