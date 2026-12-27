@@ -151,7 +151,7 @@ At level 3, agents plan, build and merge at every risk and size. Filipe settles 
 - **Reserved decisions:** what a project's rules reserve for Filipe or someone else (new dependencies, a data model, what goes to an LLM, a physician's review) stays reserved.
 - **Brief:** an issue without a brief Filipe approved, or a change to its acceptance, goes to Filipe first.
 - **Plan:** every plan above Sm + Lo waits for the coordinator. The issue thread sends it and ends its turn. The coordinator says to go on only when `po-reviewer` (mode `plan`) returns APPROVED; NEEDS FILIPE goes to Filipe.
-- **A Hi PR merges only when** an independent check matches on every result, and the PR's `## Hi evidence` section, which the coordinator reads itself, is complete with no rule at stake under `Not verified`. The check is run by a new subagent that the coordinator starts, never the issue thread, from the branch and the issue's own acceptance.
+- **A Hi PR merges only when** an independent check matches on every result, and the PR's `## Hi evidence` section, which the coordinator reads itself, is complete with no rule at stake under `Not verified`. The check is run by a new subagent that the coordinator starts, never the issue thread, from the branch and the issue's own acceptance (for a split PR, its part in the approved plan).
 - **Lg work** is split into PRs of Md or smaller, each with the issue's risk. The last one gets the independent check against the whole acceptance, at any risk.
 - **Before each merge**, the coordinator lists the PR's files and treats it as Hi when one of them is Hi in the project, whatever the handoff says.
 - **Database changes** run first on a copy, with a backup and a tested restore.

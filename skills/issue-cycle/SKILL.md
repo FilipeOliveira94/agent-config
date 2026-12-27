@@ -110,7 +110,7 @@ Then the folded record: `<details><summary>Ledger record: rating, checks, review
 
 **Open it.** Run the `plain-voice` skill (engineering register) over the title and body. Run `git fetch origin`; if `origin/main` moved, merge it and run the checks again. Push the branch, then, in one command: `gh pr create --title "<title>" --body-file <PR text file> && change-ledger finish --seen-risk <Lo|Med|Hi> --seen-size <Sm|Md|Lg>`. Add:
 
-- `--risk` and `--size` when the roadmap has no rating or the plan changed it, with `--rating-note "<why>"` for a raised one;
+- `--risk` and `--size` when the roadmap has no rating or the plan or the work changed it, with `--rating-note "<why>"` for a raised one;
 - `--merge-after <repo#N>` when another PR must merge first;
 - `--owner-actions "<what Filipe does at merge>"` when the merge needs a step from Filipe.
 
