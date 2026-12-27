@@ -22,7 +22,7 @@ A plan that stops ("What the rating decides" and the project's `Plan stops` line
 
 - One `code-reviewer` round, one fix round, then a re-check of the fixes only.
 - Each of the project's extra reviewers whose trigger matches runs once on the finished branch, after `code-reviewer`, on a docs-only or text-only change too. The same limits hold: when it blocks, one fix round, then it re-checks the fixes only. A "Skip review" PR gets none.
-- A commit made after the PR opened gets the rounds that "Reviewers" in `workflow.md` gives a commit for Filipe's feedback, whether Filipe or the coordinator asked for it. The limits above hold there too: when `code-reviewer` or an extra reviewer blocks, one fix round, then it re-checks the fixes only.
+- After the PR opened, a commit the coordinator asked for gets the same rounds as one made for Filipe's feedback ("Reviewers" in `workflow.md`). On both, the limits above hold: when `code-reviewer` or an extra reviewer blocks, one fix round, then it re-checks the fixes only.
 - A finding that is not a bug, a security issue or a hard-rule break is listed in the PR as a follow-up, not fixed. A finding still open after the re-check goes to Filipe.
 - `po-reviewer` runs only on Hi work, on the plan and on the finished branch. At level 3 it also reviews every plan above Sm + Lo.
 - For UI work, the `browser-proof` table is the acceptance evidence.
