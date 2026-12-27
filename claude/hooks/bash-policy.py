@@ -1,9 +1,21 @@
 #!/usr/bin/env python3
-"""PreToolUse hook (matcher: Bash). Filipe's rule (2026-11-20): allow everything,
+"""PreToolUse hook (matcher: Bash, Monitor, the connected tools and the built-in Artifact tools; the README has
+the exact string). docs/SECURITY.md says what it protects and what it does not.
+Filipe's rule for commands (2026-11-20): allow everything,
 including rm (except / and ~), curl/wget/ssh/scp, git fetch/pull/push of branches and gh PRs.
 Deny: rm on / or ~, PR merge, repo deletion, sending local data out to the network.
 Ask: truly destructive/irreversible commands, force push, push to main/master, secrets.
-Fail-open to the normal Claude Code flow on any internal error, except for PR merges.
+On an internal error it asks; a command that mentions a PR merge is denied.
+
+2026-12-27: fewer false alarms, connected tools.
+- Monitor follows the Bash rules. In auto mode an allow is not returned (it would skip Claude Code's
+  classifier), except for the coordinator's merge.
+- ASK rules skip quoted text that is only data: arguments of grep/rg/jq, a plain awk program, a plain sed `s`
+  (`skip_quoted`). DENY, merge, secret-file, SQL and .env rules still read everything.
+- `crontab -l` and `env | cut -d= -f1` are allowed.
+- A T3 worktree may remove its own Docker stack when the command names it (`own_stack`).
+- Gmail, Calendar, Drive, Sheets, Claude Docs and artifact tools: reading and drafting are allowed, everything
+  else asks, so a tool added later asks too (`connected`).
 
 2026-12-11: batch mode. A project's batch-mode coordinator may run `gh pr merge <n> --merge`, alone, from
 the project's main checkout on main/master, when AGENTS.md on origin/<branch> has a `- **Batch mode` line in
@@ -24,7 +36,7 @@ batch-mode repo to merge from the clone.
 - `dd` asks only with if=/of=; `sudo` only in command position (also after `timeout`).
 - `env | grep X` is a filtered lookup, not an environment dump.
 Run `bash-policy.py --test` for the self-test."""
-import json, re, sys
+import json, os, re, shlex, sys
 
 # Text passed as data (heredoc bodies, PR/issue/commit message strings) is not a command:
 # strip it before checking, so a PR body with URLs or examples doesn't trip the network rules.
@@ -32,17 +44,21 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?=\n|$)", re.
 INTERP = r'\b(?:bash|sh|zsh|python3?|node|ssh|psql|mysql|sqlite3|duckdb)\b'
 
 
+# a shell named as a command (`| bash`, `/bin/sh -c`), not a file name such as x.sh
+SHELL = r'(?<![\w.-])(?:ba|z|da|k)?sh(?![\w.-])'
+
+
 def strip_heredocs(s):
     def rep(m):
         head = s[:m.start()].rsplit('\n', 1)[-1]
-        if re.search(INTERP, head):
+        if re.search(INTERP, head) or re.search(r'\|.*' + SHELL, m.group(0).split('\n', 1)[0]):
             return m.group(0)   # heredoc fed to an interpreter is code: keep it
         return '<<HEREDOC'
     return HEREDOC.sub(rep, s)
 
 
 P = (r'''(?:^|[;&|(`{\n'"]|\$\(|\b(?:then|do|else|xargs|sudo|time|nohup|exec|command|env)\s'''
-     r'''|\btimeout\s+(?:-\S+\s+)*\S+\s)\s*''')
+     r'''|\btimeout\s+(?:-\S+\s+)*\S+\s)\s*(?:\w+=\S*\s+)*''')      # `VAR=x cmd` is still cmd
 
 
 def c(rx):
@@ -69,6 +85,9 @@ DENY = [
     (c(r'(?:nc|ncat|netcat|socat|telnet)\b'), "raw network socket (can send data out)"),
     (re.compile(r'\|\s*(?:ssh|nc|ncat|netcat|socat)\b'), "piping local data into a network command"),
 ]
+DOCKER_DATA = c(r'docker(?:\s+compose|-compose)?\s+(?:\S+\s+)*(?:system\s+prune|volume\s+(?:rm|prune)|down\s+(?:\S+\s+)*(?:-v\b|--volumes))')
+# `env | cut -d= -f1`: variable names, no values
+ENV_NAMES = r'''\s*cut\s+-d\s*['"]?=['"]?\s+-f\s*1\s*(?:$|[;&|)\n]|\d?>|['"]\s*(?:$|[;&|)\n]))'''
 ASK = [
     # destructive / irreversible
     (c(r'(?:shred|mkfs\S*|wipefs|fdisk|parted)\s') , "disk/file wiping command"),
@@ -81,13 +100,13 @@ ASK = [
     (c(G + r'push\b[^;&|\n]*\s(?:--delete|-d)\b|' + G + r'push\b[^;&|\n]*\s:\S'), "deleting a remote branch"),
     (c(G + r'remote\s+(?:add|set-url)\b'), "changing git remotes"),
     (c(r'sudo(?=\s+[-\w/$"\'])'), "sudo"),
-    (c(r'docker(?:\s+compose|-compose)?\s+(?:\S+\s+)*(?:system\s+prune|volume\s+(?:rm|prune)|down\s+(?:\S+\s+)*(?:-v\b|--volumes))'), "deleting docker volumes/data"),
+    (DOCKER_DATA, "deleting docker volumes/data"),
     (c(r'docker\s+login\b'), "docker login (credentials)"),
-    (c(r'crontab\b'), "crontab"),
-    # secrets via shell (.env files are handled by env_file_read below)
-    (re.compile(r'(?:^|[\s/"\'=<>])\.(?:ssh|aws|gnupg)(?:/|\b)|\.credentials\.json', re.M), "secret/credential file"),
-    (c(r'(?:printenv|env|export\s+-p|set)\s*(?:$|[;&>]|\|(?!\s*(?:grep|rg|egrep|wc)\b))'), "environment dump"),
+    (c(r'crontab\b(?!\s+-l\s*(?:$|[;&|)\n]|\d?>))'), "crontab"),
+    (c(r'(?:printenv|env|export\s+-p|set)\s*(?:$|[;&>]|\|(?!\s*(?:grep|rg|egrep|wc)\b|' + ENV_NAMES + '))'), "environment dump"),
 ]
+# secrets via shell; read in the full text, quoted paths included (.env files: env_file_read below)
+SECRET_FILE = re.compile(r'(?:^|[\s/"\'=<>])\.(?:ssh|aws|gnupg)(?:/|\b)|\.credentials\.json', re.M)
 
 # .env files. .env.example/.sample/.template are documentation, not secrets.
 ENV_FILE = re.compile(r'(?:^|(?<=[\s/"\'=<>]))\.env(?:\.(?!example\b|sample\b|template\b)[\w.-]+)?(?=$|[\s"\';|&)<>])', re.M)
@@ -153,6 +172,75 @@ def env_file_read(cmd):
         if READERS.match(word or ''):
             return True
     return False
+
+
+# Quoted text that is data. A search pattern such as grep 'sudo x' names a command without running it.
+# Anything doubtful (a shell or eval in the command, a heredoc, a command built at run time, quotes that do not
+# pair up) skips nothing, so the ASK rules read the full text as before.
+RUNS_TEXT = re.compile(
+    SHELL + r'|\beval\b|(?:^|\s)(?:source|\.)\s+<\(|'
+    r'(?:^|[;&|(\n{]|\b(?:then|do|else|sudo|time|nohup|exec|command|env)\s)\s*["\']?(?:\$\(|\$\{?\w|`)', re.M)
+TOKEN = re.compile(
+    r"\\.|(?<![^\s;&|()])#[^\n]*|\$'(?:\\.|[^'\\])*'|'[^']*'|\"(?:\\.|[^\"\\])*\""
+    r"|[<>]&\d?|&>>?|>\||&&|\|\||\|&|[;&|\n()`'\"]", re.S)
+SUBST = re.compile(r'\$\(|`')
+# awk that can run a command, or that takes its program from elsewhere
+AWK_RUNS = re.compile(r'system|getline|@|(?<!\|)\|(?!\|)|\s-[a-zA-Z]*f|\s--')
+SED_S = re.compile(r's([|/#,])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[gpiI0-9]*', re.S)
+
+
+def segments(cmd):
+    """[(start, end, [spans of quoted strings])] for each simple command, or None when the quotes do not pair up."""
+    found, start, strings = [], 0, []
+    for m in TOKEN.finditer(cmd):
+        t = m.group(0)
+        if t in ('"', "'"):
+            return None
+        if t[0] in '"\'':
+            if t.count('$(') and t.count('(') != t.count(')') or t.count('`') % 2:
+                return None                               # a quote nested in "$(…)" ended the string early
+            strings.append(m.span())
+        elif t[0] not in '\\$<>' and not t.startswith('&>'):
+            found.append((start, m.start(), strings))     # a separator or a comment
+            start, strings = m.end(), []
+    return found + [(start, len(cmd), strings)]
+
+
+def _plain_sed(text):
+    """`text` is a sed command with each quoted string as ''. True when every script in it is one of those."""
+    toks = text.split()[1:]
+    for i, t in enumerate(toks):
+        if t.startswith('-') and not re.fullmatch(r"-[nrEszu]+|-i[\w.]*|-[nrEszu]*e''", t):
+            if not re.fullmatch(r'-[nrEszu]*e', t) or toks[i + 1:i + 2] != ["''"]:
+                return False
+    return True
+
+
+def skip_quoted(cmd):
+    """`cmd` with quoted arguments that are only data replaced by `_`."""
+    if '<<' in cmd.replace('<<HEREDOC', '') or RUNS_TEXT.search(cmd):
+        return cmd
+    skip = []
+    for start, end, strings in segments(cmd) or []:
+        if not strings:
+            continue
+        word, _ = first_word(cmd[start:strings[0][0]] + ' X')
+        seg = cmd[start:end]
+        fixed = [(a, b) for a, b in strings if cmd[a] == "'" or not SUBST.search(cmd[a:b])]
+        if word in ('grep', 'egrep', 'fgrep', 'jq') or (word == 'rg' and '--' not in seg):
+            skip += fixed
+        elif word in ('awk', 'gawk', 'sed') and all(cmd[a] == "'" or '$' not in cmd[a:b] for a, b in fixed):
+            text, pos = '', start
+            for a, b in strings:
+                text, pos = text + cmd[pos:a] + "''", b
+            text += cmd[pos:end]
+            if fixed == strings and (
+                    not AWK_RUNS.search(seg) if word != 'sed' else
+                    all(SED_S.fullmatch(cmd[a + 1:b - 1]) for a, b in strings) and _plain_sed(text)):
+                skip += strings
+    for a, b in reversed(skip):
+        cmd = cmd[:a] + '_' + cmd[b:]
+    return cmd
 
 
 # PR merges. Denied unless batch_merge() allows it; this rule fails closed (2026-12-11).
@@ -246,6 +334,8 @@ def batch_merge(raw_cmd, ctx):
             return False, "no hook context"
         if ctx.get("agent_id") or ctx.get("agent_type"):
             return False, "a subagent never merges"
+        if ctx.get("tool_name", "Bash") != "Bash":
+            return False, "only a plain Bash call merges"
         if not MERGE_OK.fullmatch(raw_cmd):
             return False, "only the plain command `gh pr merge <n> --merge`, alone, is allowed in batch mode"
         cwd = ctx.get("cwd")
@@ -262,6 +352,143 @@ def batch_merge(raw_cmd, ctx):
         return True, "batch-mode coordinator merge"
     except Exception as err:
         return False, f"merge check failed ({type(err).__name__})"
+
+
+# A worktree's own Docker stack. T3 names each worktree folder <branch>-<16 hex digits>, so a Compose project
+# with that exact name can only be this worktree's. Removing it needs no question when the command proves it:
+# literal names only, this Docker Engine, compose files inside the worktree, no volume with a fixed name.
+T3_WORKTREES = os.path.expanduser('~/.t3/worktrees')
+T3_FOLDER = re.compile(r'[a-z0-9][a-z0-9_-]*-[0-9a-f]{16}')
+COMPOSE_FILE = re.compile(r'(?:docker-)?compose(?:\.override)?\.ya?ml')
+# what could point the command at another engine, project or folder
+ELSEWHERE = re.compile(r'DOCKER_|COMPOSE_|CDPATH|\bcontext\b|\b(?:pushd|popd|chroot)\b|<<(?!HEREDOC)')
+ENV_ELSEWHERE = re.compile(r'^\s*(?:export\s+)?(?:COMPOSE_FILE|DOCKER_HOST|DOCKER_CONTEXT)\s*=', re.M)
+
+
+def _t3_worktree(cwd):
+    """The root of the T3 worktree that holds cwd, or None. A clone or a hand-made worktree does not count."""
+    top, git_dir, common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir",
+                                    "--git-common-dir").splitlines()
+    top = os.path.realpath(top)
+    if git_dir != common and T3_FOLDER.fullmatch(os.path.basename(top)) and \
+            os.path.dirname(os.path.dirname(top)) == os.path.realpath(T3_WORKTREES):
+        return top
+    return None
+
+
+def _inside(path, root):
+    path = os.path.realpath(path)
+    return path == root or path.startswith(root + os.sep)
+
+
+def _literal_words(seg):
+    """The words of a simple command made only of literals, or None. Output to /dev/null or 2>&1 is dropped."""
+    seg = re.sub(r'\s*(?:\d?>&\d|(?:\d|&)?>>?\s*/dev/null)(?=\s|$)', '', seg).strip(' \t')
+    if not re.fullmatch(r'''[A-Za-z0-9_./=:,"' \t-]+''', seg):
+        return None
+    words = shlex.split(seg)
+    return words[2:] if words[0] == 'timeout' and words[1:2] and words[1].isdigit() else words
+
+
+def _own_compose_files(files, env_files, dirs, root):
+    """True when every compose file the command can read is inside the worktree and names no fixed volume."""
+    paths, env = [], [os.path.join(d, e) for d in dirs for e in env_files]
+    for f in files:
+        there = [os.path.join(d, f) for d in dirs if os.path.isfile(os.path.join(d, f))]
+        if not there:
+            return False
+        paths += there
+    for d in dirs if not files else ():                   # compose looks in the folder, then in its parents
+        while True:
+            names = [n for n in os.listdir(d) if COMPOSE_FILE.fullmatch(n)]
+            if names or d == os.path.dirname(d):
+                break
+            d = os.path.dirname(d)
+        paths += [os.path.join(d, n) for n in names]
+    env += [os.path.join(d, '.env') for d in list(dirs) + [os.path.dirname(p) for p in paths]]
+    for e in env:
+        if os.path.isfile(e):
+            with open(e, errors='replace') as f:          # variable names only; nothing is printed
+                if ENV_ELSEWHERE.search(f.read()):
+                    return False
+    for path in paths:
+        if not _inside(path, root):
+            return False
+        with open(path, errors='replace') as f:
+            text = f.read()
+        first = next((x for x in text.splitlines() if x.strip() and not x.lstrip().startswith(('#', '---'))), '')
+        if first[:1] in ' \t{' or re.search(r'''^(?:["']?include["']?|<<)\s*:''', text, re.M):
+            return False
+        for block in re.findall(r'''^["']?volumes["']?\s*:.*(?:\n(?:[ \t#].*|\r?(?=\n|$)))*''', text, re.M):
+            if re.search(r'''\bname["']?\s*:|\*|<<''', block):
+                return False
+    return True
+
+
+def _stack_removal(words, name, dirs, root):
+    """'own' for this worktree's stack, 'unnamed' for a `down -v` with no project name, else None."""
+    if words[:3] == ['docker', 'volume', 'rm']:
+        volumes = [w for w in words[3:] if w not in ('-f', '--force')]
+        mine = volumes and all(re.fullmatch(re.escape(name) + r'_[\w.-]+', v, re.ASCII) for v in volumes)
+        return 'own' if mine else None
+    if words[:2] == ['docker', 'compose']:
+        words = words[2:]
+    elif words[:1] == ['docker-compose']:
+        words = words[1:]
+    else:
+        return None
+    values = {'-p': [], '-f': [], '--env-file': [], '--profile': []}
+    long = {'--project-name': '-p', '--file': '-f'}
+    while words and words[0] != 'down':
+        flag, eq, value = words[0].partition('=')
+        flag = long.get(flag, flag)
+        if flag not in values or (eq and not words[0].startswith('--')) or (not eq and len(words) < 2):
+            return None
+        values[flag].append(value if eq else words[1])
+        words = words[1 if eq else 2:]
+    rest = re.sub(r'(?:-t|--timeout)[ =]\d+', '', ' '.join(words[1:])).split()
+    if not words or set(rest) - {'-v', '--volumes', '--remove-orphans'}:
+        return None
+    if not values['-p']:
+        return 'unnamed'
+    if set(values['-p']) == {name} and _own_compose_files(values['-f'], values['--env-file'], dirs, root):
+        return 'own'
+    return None
+
+
+def own_stack(cmd, ctx):
+    """(cmd without the removals of this worktree's own stack, reason to deny or None). Doubt changes nothing."""
+    try:
+        cwd = os.path.realpath(ctx['cwd'])
+        root = _t3_worktree(cwd)
+        joined = cmd.replace('\\\n', '')
+        parts = segments(joined)
+        if not root or not parts or ELSEWHERE.search(joined):
+            return cmd, None
+        name = os.path.basename(root)
+        dirs, own = {cwd}, []                             # every folder the shell may be in at this point
+        for start, end, _ in parts:
+            seg = joined[start:end]
+            word, _ = first_word(seg)
+            cd = re.fullmatch(r'\s*cd\s+([\w./][\w./-]*)\s*', seg, re.ASCII)
+            if cd:
+                dirs |= {os.path.realpath(os.path.join(d, cd.group(1))) for d in dirs}
+                dirs = {d for d in dirs if os.path.isdir(d)}
+            if word in ('.', 'source') or (not cd and re.search(r'\bcd\b', seg)) or \
+                    not all(_inside(d, root) for d in dirs):
+                return cmd, None
+            words = _literal_words(seg)
+            kind = _stack_removal(words, name, dirs, root) if words else None
+            if kind == 'unnamed' and DOCKER_DATA.search(seg):
+                return cmd, (f"`down -v` must name the stack it removes. This worktree's own is `docker compose -p "
+                             f"{name} ... down -v`, which needs no approval; any other name asks Filipe")
+            if kind == 'own':
+                own.append((start, end))
+        for start, end in reversed(own):
+            joined = joined[:start] + ' true ' + joined[end:]
+        return joined, None
+    except Exception:
+        return cmd, None
 
 
 def decide(cmd, ctx=None):
@@ -291,14 +518,98 @@ def decide(cmd, ctx=None):
         if args and re.match(r'^(?:[^/\s]+@)?[^/\s:]+:', args[-1]) and not re.match(r'^(?:[^@]+@)?' + LOCALH + ':', args[-1], re.I):
             return "deny", "Blocked by policy: uploading files to a remote host"
 
+    text = skip_quoted(cmd)
+    if DOCKER_DATA.search(text):
+        text, hint = own_stack(text, ctx)
+        if hint:
+            return "deny", f"Blocked by policy: {hint}"
     for rx, why in ASK:
-        if rx.search(cmd):
+        if rx.search(text):
             return "ask", f"Policy check: {why}"
+    if SECRET_FILE.search(cmd):
+        return "ask", "Policy check: secret/credential file"
     if re.search(r'\b(?:drop|truncate)\s+(?:table|database|schema)\b', cmd, re.I) and SQL_CLIENT.search(cmd):
         return "ask", "Policy check: SQL DROP/TRUNCATE"
     if env_file_read(cmd):
         return "ask", "Policy check: reading a .env file (its values would reach the transcript)"
     return "allow", "Policy: not destructive and not sending data out"
+
+
+# Connected tools. Only what is listed here runs without a question; an unknown tool asks.
+# Editing a Doc or Sheet that is already shared is free (Filipe, 2026-12-27): the input does not say it is shared.
+FREE_TOOLS = {
+    'mcp__claude_ai_Gmail': '''search_threads get_message get_thread get_draft list_drafts list_labels
+        download_gmail_attachment create_draft update_draft create_label update_label label_message label_thread
+        unlabel_message unlabel_thread update_message_labels unmark_message_spam unmark_thread_spam
+        untrash_message untrash_thread'''.split(),
+    'mcp__claude_ai_Google_Calendar': 'get_event list_calendars list_events search_events suggest_time'.split(),
+    'mcp__claude_ai_Google_Drive': '''download_file_content get_file_metadata get_file_permissions
+        get_shared_drive_metadata list_file_revisions list_recent_files list_shared_drives read_file_content
+        search_files create_file'''.split(),
+    'mcp__claude_ai_Google_Sheets': '''get_spreadsheet get_values append_values insert_dimension update_formulas
+        update_values update_spreadsheet'''.split(),
+    'mcp__claude_ai_Claude_Docs': 'guide query read export update create batch'.split(),
+    'mcp__claude-artifacts': '''guide get_artifact read_artifact read_shared_artifact read_file read_asset
+        read_comments read_all_comments read_declaration list_artifacts list_assets list_files list_types
+        describe_type describe_capabilities db_get db_list db_query db_profiles db_rules_get db_usage db_whoami
+        publish_version publish_files edit_version create_from_type copy_file copy_asset upload_asset db_write
+        db_write_files db_str_replace pin_artifact unpin_artifact watch unwatch'''.split(),
+}
+CONNECTED = re.compile(r'mcp__claude_ai_|mcp__claude-artifacts__|Artifact')
+
+
+def _dicts(value):
+    if not isinstance(value, list) or not all(isinstance(x, dict) for x in value):
+        raise TypeError("not a list of objects")
+    return value
+
+
+def _about_comment(op):
+    """A Claude Docs operation on a comment (`utterance`): other people get to read it."""
+    return 'utterance' in (op.get('object'), (op.get('ref') or {}).get('object'))
+
+
+def _shares_or_deletes(tool, args):
+    """Why this call to a connected tool needs Filipe's yes, or None."""
+    if args.get('shared_live') not in (None, '', 'owner'):
+        return "changes an artifact that other people can open"
+    if tool.startswith('Artifact'):                       # the built-in tools
+        action = args.get('action') or ('publish' if args.get('file_path') else None)
+        if tool == 'ArtifactCheck' or action in ('list', 'read', 'get', 'query', 'quickstart'):
+            return None
+        if tool != 'Artifact' or action != 'publish':
+            return f"{tool} {action or 'with no action'}"
+        return "publishes to an existing artifact" if args.get('url') or args.get('slug') else None
+    server, _, name = tool.rpartition('__')
+    if name not in FREE_TOOLS.get(server, ()):
+        return "a connected tool that sends, shares, deletes or is not on the free list"
+    if server.endswith('Gmail'):
+        labels = json.dumps([args.get('labelIds'), args.get('addLabelIds')]).upper()
+        return "moves mail to trash or spam" if re.search(r'\b(?:TRASH|SPAM)\b', labels) else None
+    if name == 'create_file':
+        return "creates a file in a folder that may be shared" if args.get('parentId') else None
+    if name == 'update_spreadsheet':
+        kinds = [k.replace('_', '').lower() for r in _dicts(args['requests']) for k in r]
+        return "deletes from or protects a sheet" if any(
+            k.startswith('delete') or 'protectedrange' in k for k in kinds) else None
+    if server.endswith('Claude_Docs') and name in ('create', 'update', 'batch'):
+        ops = _dicts(args['batch']) if name == 'batch' else [args]
+        if any(_about_comment(op) for op in ops):
+            return "writes a comment in a doc"
+        if name == 'batch' and any(op.get('verb') not in ('create', 'update') for op in ops):
+            return "deletes in a doc"
+        return "unknown kind of object in a doc" if name == 'create' and not args['object'] else None
+    if name == 'publish_files':
+        return "removes files from an artifact" if args.get('remove') or args.get('mode') == 'replace' else None
+    if name == 'db_write':
+        deletes = any(op.get('op') not in ('set', 'merge', 'update') for op in _dicts(args['ops']))
+        return "deletes from an artifact's database" if deletes else None
+    return None
+
+
+def connected(tool, args):
+    why = _shares_or_deletes(tool, args)
+    return ("ask", f"Policy check: {why}") if why else ("allow", "Policy: reads, drafts or edits only")
 
 
 TESTS = [
@@ -413,6 +724,104 @@ TESTS += [
 TESTS += HIDDEN
 
 
+# 2026-12-27: fewer false alarms. Each group has the recorded false alarm (allow), its real twin (ask) and
+# the forms that must not slip through because quoted text is now skipped for some commands.
+TESTS += [
+    # words quoted as a search pattern, a plain awk program or a plain sed `s`: allow
+    ("grep -n 'sudo x' notes.md", "allow"),
+    ("grep -rnE \"docker volume rm|git reset --hard\" docs | head", "allow"),
+    ("rg -n 'crontab -r' .", "allow"),
+    ("cat a.json | jq -r '.x // \"sudo rm\"'", "allow"),
+    ("ps aux | awk '/sudo / {print $2}'", "allow"),
+    ("sed 's/^/sudo x /' a.txt", "allow"),
+    ("sed -n -e 's|a|git reset --hard|p' a.txt", "allow"),
+    ("cd /x && grep -c 'git push origin main' a 2>&1 | tail -3", "allow"),
+    ("grep -n 'a' f; sudo reboot now", "ask"),
+    ("grep 'a' f & 'sudo x' reboot", "ask"),
+    ("grep -n 'a' f\nsudo reboot now", "ask"),
+    ("grep -n 'a' f \\\n && sudo reboot now", "ask"),
+    ("grep x\\' f ; sudo reboot ' '", "ask"),                 # an escaped quote opens no string
+    ("grep x f # don't\nsudo reboot # it's", "ask"),          # nor does an apostrophe in a comment
+    ("grep $'a\\'' f; sudo reboot 'x'", "ask"),               # $'…' has its own escapes
+    ("grep \"$(echo \"a\" ; sudo reboot ; echo \"b\")\" f", "ask"),
+    ("grep \"$(sudo cat /x)\" f", "ask"),
+    ("grep \"`sudo cat /x`\" f", "ask"),
+    ("grep 'a f; sudo reboot", "ask"),                        # unbalanced quote
+    ("echo 'sudo reboot now' | bash", "ask"),
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | sh", "ask"),
+    ("awk 'BEGIN{print \"sudo reboot now\"}' | env -i bash", "ask"),
+    ("eval \"$(awk 'BEGIN{print \"sudo reboot now\"}')\"", "ask"),
+    ("$(awk 'BEGIN{print \"sudo reboot now\"}')", "ask"),
+    ("`awk 'BEGIN{print \"sudo reboot now\"}'`", "ask"),
+    ("c=$(awk 'BEGIN{print \"sudo reboot now\"}'); $c", "ask"),
+    ("X='sudo reboot now' grep a f; $X", "ask"),
+    ("bash <(awk 'BEGIN{print \"sudo reboot now\"}')", "ask"),
+    (". <(awk 'BEGIN{print \"sudo reboot now\"}')", "ask"),
+    ("bash -c 'sudo reboot now'", "ask"),
+    ("bash -c \"grep a f; sudo reboot now\"", "ask"),
+    ("bash <<EOF\ngrep 'a' f\nsudo reboot now\nEOF", "ask"),
+    ("cat <<EOF | bash\nsudo reboot now\nEOF", "ask"),
+    ("awk 'BEGIN{system(\"sudo reboot now\")}'", "ask"),
+    ("awk -v c='sudo reboot now' 'BEGIN{system(c)}'", "ask"),
+    ("awk 'BEGIN{\"sudo cat /x\" | getline a}'", "ask"),
+    ("awk 'BEGIN{print 1 | \"sudo tee /x\"}'", "ask"),
+    ("awk -v c='sudo tee /x' 'BEGIN{print 1 | c}'", "ask"),
+    ("awk -v f=system 'BEGIN{@f(\"sudo reboot now\")}'", "ask"),
+    ("sed 's/.*/x; sudo reboot now/e' a", "ask"),
+    ("sed '1e x; sudo reboot now' a", "ask"),
+    ("sed -e 's/.*/x; sudo reboot now/' -e e a", "ask"),
+    ("sed -e 's/.*/x; sudo reboot now/' -ee a", "ask"),
+    ("sed -ne 's/.*/x; sudo reboot now/' --expression=e a", "ask"),
+    ("sed -f x.sed -e 's/.*/x; sudo reboot now/' a", "ask"),
+    ("sed \"s/.*/x; sudo reboot now/$F\" a", "ask"),
+    ("rg --pre 'sudo x' a f", "ask"),
+    ("find . -exec 'sudo x' rm {} +", "ask"),
+    ("xargs 'sudo x' rm < list", "ask"),
+    ("grep -h x '/home/u/.ssh/config'", "ask"),               # a quoted secret path is still read
+    ("grep x \"$HOME/.aws/credentials\"", "ask"),
+    ("grep x '.env'", "ask"),
+    ("grep 'x' f | psql -c 'DROP TABLE x'", "ask"),
+    # DENY and merge rules read the raw text
+    ("grep 'gh pr merge 3' f", "deny"),
+    ("grep -n 'a' f; rm -rf ~", "deny"),
+    # crontab: listing is free
+    ("crontab -l", "allow"),
+    ("crontab -l 2>/dev/null | grep -v x", "allow"),
+    ("crontab -l; ls", "allow"),
+    ("crontab", "ask"),
+    ("crontab -", "ask"),
+    ("crontab -e", "ask"),
+    ("crontab -r", "ask"),
+    ("crontab /tmp/x", "ask"),
+    ("crontab -l -r", "ask"),
+    ("crontab -l \\\n -r", "ask"),
+    ("crontab -l\u00a0-r", "ask"),
+    ("crontab '-r'", "ask"),
+    ("crontab -l | grep -v x | crontab -", "ask"),
+    ("crontab -l\ncrontab -r", "ask"),
+    ("cat <<EOF | sh\ncrontab -r\nEOF", "ask"),
+    ("echo $(crontab -r)", "ask"),
+    # environment: names only are free
+    ("env | cut -d= -f1", "allow"),
+    ("env | cut -d= -f1 | sort", "allow"),
+    ("docker exec c sh -c 'env | cut -d= -f1'", "allow"),
+    ("env | cut -d= -f1,2", "ask"),
+    ("env | cut -d= -f2", "ask"),
+    ("env | cut -d= -f1-", "ask"),
+    ("env | cut -d= -f1 --complement", "ask"),
+    ("env | cut -d= -f\u0661", "ask"),
+    ("env | cut -d= -f1 \\\n --complement", "ask"),
+    ("env | cut -d= -f\"1,2\"", "ask"),
+    ("env | cut -d= -f1; env", "ask"),
+    ("env | cut -d= -f1\nprintenv", "ask"),
+    ("env | cut -c1-80", "ask"),
+    ("env | sort", "ask"),
+    # with no proof of whose stack it is
+    ("docker volume rm x_db", "ask"),
+    ("docker compose down -v", "ask"),
+]
+
+
 # the hook entry point: (raw hook input, want). A full input whose cwd is no batch-mode checkout denies;
 # malformed input that names a merge is denied, not passed through; other tools pass through.
 HANDLE_TESTS = [
@@ -420,6 +829,8 @@ HANDLE_TESTS = [
     ('{"tool_name": "Bash", "tool_input": {"command": "gh pr merge 3 --merge"', "deny"),
     ('{"tool_name": "Bash", "tool_input": {"command": "gh pr view 3"}}', "allow"),
     ('{"tool_name": "Read", "tool_input": {}}', None),
+    ('{"tool_name": "Bash", "tool_input": {"command": "ls"', "ask"),      # input that cannot be read asks
+    ('[]', "ask"),
 ]
 
 
@@ -544,12 +955,242 @@ def batch_tests():
         # the hook entry point: a full input from the batch-mode checkout allows; the same from a worktree
         # or a subagent denies
         for ctx, want in [({"cwd": main}, "allow"), ({"cwd": wt}, "deny"),
+                          ({"cwd": main, "permission_mode": "auto"}, "allow"),
+                          ({"cwd": main, "tool_name": "Monitor"}, "deny"),
                           ({"cwd": main, "agent_id": "a1", "agent_type": "general-purpose"}, "deny")]:
             n += 1
             got = handle(json.dumps({"tool_name": "Bash", "tool_input": {"command": ok}, **ctx}))
             if (got and got[0]) != want:
                 bad += 1
                 print(f"FAIL want {want} got {got}: handle ctx={ctx}")
+    return n, bad
+
+
+def stack_tests():
+    """Removing a worktree's own stack: (command, cwd, want), against throwaway worktrees."""
+    import os, tempfile
+    global T3_WORKTREES
+    bad = n = 0
+    saved = T3_WORKTREES
+    with tempfile.TemporaryDirectory() as root:
+        root = os.path.realpath(root)
+        T3_WORKTREES = os.path.join(root, "t3")
+        me = "feat-x-0123456789abcdef"
+
+        def put(base, rel, text):
+            path = os.path.join(base, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+        plain = "services:\n  db:\n    image: x\n    volumes: [db:/d]\nvolumes:\n  db:\n"
+        main = _repo(root, "proj", "# P\n")
+        trees = {}
+        for key, folder in [("own", me), ("fixed", "feat-f-0123456789abcdef"), ("env", "feat-e-0123456789abcdef"),
+                            ("inc", "feat-i-0123456789abcdef"), ("short", "proj-b")]:
+            trees[key] = os.path.join(T3_WORKTREES, "proj", folder)
+            _git(main, "worktree", "add", "-q", "-b", "b-" + key, trees[key])
+            put(trees[key], "infra/compose.yaml", plain)
+            put(trees[key], "compose.yaml", plain)
+        put(trees["fixed"], "compose.yaml", plain + "    name: shared_db\n")
+        put(trees["own"], "infra/fixed.yaml", plain + "    name: shared_db\n")
+        put(trees["own"], "infra/flow.yaml", "services: {}\nvolumes: {db: {name: shared_db}}\n")
+        put(trees["own"], "infra/quoted.yaml", 'services: {}\n"volumes":\n  db: {"name": "shared_db"}\n')
+        put(trees["own"], "infra/anchor.yaml", "x-v: &v\n  name: shared_db\nservices: {}\nvolumes:\n  db: *v\n")
+        put(trees["env"], ".env", "A=1\nCOMPOSE_FILE=/elsewhere/compose.yaml\n")
+        put(trees["inc"], "compose.yaml", "include:\n  - /elsewhere/compose.yaml\n" + plain)
+        put(root, "outside.yaml", plain)
+        os.symlink(os.path.join(root, "outside.yaml"), os.path.join(trees["own"], "link.yaml"))
+        hand = os.path.join(root, me)                                    # a hand-made worktree, same name
+        _git(main, "worktree", "add", "-q", "-b", "b-hand", hand)
+        clone = os.path.join(T3_WORKTREES, "proj", "feat-c-0123456789abcdef")    # a clone, not a worktree
+        _git(root, "clone", "-q", main, clone)
+        own = trees["own"]
+        down = f"docker compose -p {me} down -v"
+        cases = [
+            (down, own, "allow"),
+            (down, os.path.join(own, "infra"), "allow"),
+            (f"docker compose --project-name={me} -f infra/compose.yaml down --volumes --remove-orphans", own, "allow"),
+            (f'docker compose -p "{me}" -f infra/compose.yaml down -v', own, "allow"),
+            (f"cd infra && docker compose -p {me} -f compose.yaml down -v 2>&1 | tail -3", own, "allow"),
+            (f"docker compose -p {me} \\\n  down -v", own, "allow"),
+            (f"docker compose -p {me} down -v >/dev/null 2>&1; docker ps", own, "allow"),
+            (f"docker volume rm {me}_db", own, "allow"),
+            (f"docker volume rm -f {me}_db {me}_cache", own, "allow"),
+            ("docker compose -p aconta-p1 down", own, "allow"),            # no volumes: as before
+            # no name: refused with a hint, only where the hint can work
+            ("docker compose down -v", own, "deny"),
+            ("cd infra && docker compose -f compose.yaml down --volumes", own, "deny"),
+            ("docker compose down -v", hand, "ask"),
+            ("docker compose down -v", main, "ask"),
+            (f"cd {main} && docker compose down -v", own, "ask"),
+            ("docker compose $ARGS down -v", own, "ask"),
+            # not provably its own
+            (down, main, "ask"),
+            (down, hand, "ask"),
+            (down, clone, "ask"),
+            (down, root, "ask"),
+            (down, None, "ask"),
+            (f"cd {own} && {down}", main, "ask"),
+            ("docker compose -p proj-b down -v", trees["short"], "ask"),
+            ("docker compose -p proj down -v", own, "ask"),
+            (f"docker compose -p {me}x down -v", own, "ask"),
+            (f"docker compose -p {me} -p proj down -v", own, "ask"),
+            (f"P={me}; docker compose -p $P down -v", own, "ask"),
+            (f"docker compose -p $(echo {me}) down -v", own, "ask"),
+            (f"docker compose -p `echo {me}` down -v", own, "ask"),
+            (f"docker compose -p {me}\u00a0down -v", own, "ask"),
+            ("docker compose -p feat-x-\u0660123456789abcdef down -v", own, "ask"),
+            (f"docker -H ssh://h compose -p {me} down -v", own, "ask"),
+            (f"docker --context prod compose -p {me} down -v", own, "ask"),
+            (f"DOCKER_HOST=ssh://h {down}", own, "ask"),
+            (f"export DOCKER_HOST=ssh://h; {down}", own, "ask"),
+            (f"docker context use prod; {down}", own, "ask"),
+            (f". ./x.sh; {down}", own, "ask"),
+            (f"COMPOSE_FILE=/x/compose.yaml {down}", own, "ask"),
+            (f"docker compose -p {me} -f {root}/outside.yaml down -v", own, "ask"),
+            (f"docker compose -p {me} -f link.yaml down -v", own, "ask"),
+            (f"docker compose -p {me} -f missing.yaml down -v", own, "ask"),
+            (f"cd /tmp && {down}", own, "ask"),
+            (f"cd $X && {down}", own, "ask"),
+            (f"cd .. && {down}", own, "ask"),
+            (f"pushd /tmp; {down}", own, "ask"),
+            (f"docker compose -p {me} -f infra/fixed.yaml down -v", own, "ask"),
+            (f"docker compose -p {me} -f infra/flow.yaml down -v", own, "ask"),
+            (f"docker compose -p {me} -f infra/quoted.yaml down -v", own, "ask"),
+            (f"docker compose -p {me} -f infra/anchor.yaml down -v", own, "ask"),
+            (f"docker compose -p {me} --project-directory /x down -v", own, "ask"),
+            ("docker compose -p feat-f-0123456789abcdef down -v", trees["fixed"], "ask"),
+            ("docker compose -p feat-e-0123456789abcdef down -v", trees["env"], "ask"),
+            ("docker compose -p feat-i-0123456789abcdef down -v", trees["inc"], "ask"),
+            (f"docker compose -p {me} down --rmi all -v", own, "ask"),
+            (f"docker volume rm {me}", own, "ask"),
+            (f"docker volume rm {me}_db proj_db", own, "ask"),
+            (f"docker volume rm {me}_db $V", own, "ask"),
+            (f"docker volume rm {me}_{{db,x}} proj_db", own, "ask"),
+            (f"docker volume rm {me}_db; docker volume rm proj_db", own, "ask"),
+            (f"{down}; docker compose -p proj down -v", own, "ask"),
+            (f"{down}\ndocker volume prune -f", own, "ask"),
+            (f"{down} && git reset --hard", own, "ask"),
+            (f"bash -c '{down}'", own, "ask"),
+            (f"bash <<EOF\n{down}\nEOF", own, "ask"),
+            (f"echo '{down}' | bash; docker volume rm proj_db", own, "ask"),
+        ]
+        for cmd, cwd, want in cases:
+            n += 1
+            got, why = decide(cmd, {"cwd": cwd} if cwd else None)
+            if got != want:
+                bad += 1
+                print(f"FAIL want {want} got {got} ({why}): {cmd!r} cwd={cwd}")
+    T3_WORKTREES = saved
+    return n, bad
+
+
+GM, GC, GD, GS = ("mcp__claude_ai_" + s + "__" for s in ("Gmail", "Google_Calendar", "Google_Drive", "Google_Sheets"))
+CD, CA = "mcp__claude_ai_Claude_Docs__", "mcp__claude-artifacts__"
+# every tool known on 2026-12-27 with an empty input, plus one that does not exist yet per server
+TOOL_TESTS = [(p + t, {}, want) for p, want, names in [
+    (GM, "allow", "search_threads get_message get_thread get_draft list_drafts list_labels download_gmail_attachment "
+                  "create_draft update_draft create_label update_label label_message label_thread unlabel_message "
+                  "unlabel_thread update_message_labels unmark_message_spam unmark_thread_spam untrash_message "
+                  "untrash_thread"),
+    (GM, "ask", "send_message reply forward trash_message trash_thread delete_draft delete_label mark_message_spam "
+                "mark_thread_spam apply_sensitive_message_label apply_sensitive_thread_label brand_new_tool"),
+    (GC, "allow", "get_event list_calendars list_events search_events suggest_time"),
+    (GC, "ask", "create_event update_event delete_event respond_to_event brand_new_tool"),
+    (GD, "allow", "download_file_content get_file_metadata get_file_permissions get_shared_drive_metadata "
+                  "list_file_revisions list_recent_files list_shared_drives read_file_content search_files create_file"),
+    (GD, "ask", "share_file trash_file request_access update_file copy_file brand_new_tool"),
+    (GS, "allow", "get_spreadsheet get_values append_values insert_dimension update_formulas update_values"),
+    (GS, "ask", "batch_clear_values copy_sheet_to_another_spreadsheet update_spreadsheet brand_new_tool"),
+    (CD, "allow", "guide query read export update"),
+    (CD, "ask", "delete create batch brand_new_tool"),
+    (CA, "allow", "guide get_artifact read_artifact read_shared_artifact read_file read_asset read_comments "
+                  "read_all_comments read_declaration list_artifacts list_assets list_files list_types describe_type "
+                  "describe_capabilities db_get db_list db_query db_profiles db_rules_get db_usage db_whoami "
+                  "publish_version publish_files edit_version create_from_type copy_file copy_asset upload_asset "
+                  "db_write_files db_str_replace pin_artifact unpin_artifact watch unwatch"),
+    (CA, "ask", "delete_artifact delete_asset reply_comment reply_shared_comment resolve_comment declare_capabilities "
+                "db_write brand_new_tool"),
+    ("mcp__claude_ai_New_Server__", "ask", "read anything"),
+] for t in names.split()]
+TOOL_TESTS += [
+    # free tools whose input shares or deletes
+    (GM + "label_message", {"messageId": "1", "labelIds": ["STARRED"]}, "allow"),
+    (GM + "label_message", {"messageId": "1", "labelIds": ["TRASH"]}, "ask"),
+    (GM + "label_message", {"messageId": "1", "labelIds": "[\"TRASH\"]"}, "ask"),      # a list sent as text
+    (GM + "label_thread", {"threadId": "1", "labelIds": ["INBOX", "spam"]}, "ask"),
+    (GM + "update_message_labels", {"messageId": "1", "addLabelIds": ["TRASH"]}, "ask"),
+    (GD + "create_file", {"title": "x", "textContent": "y"}, "allow"),
+    (GD + "create_file", {"title": "x", "parentId": "abc"}, "ask"),
+    (GS + "update_spreadsheet", {"requests": [{"updateCells": {}}, {"addSheet": {}}]}, "allow"),
+    (GS + "update_spreadsheet", {"requests": [{"updateCells": {}}, {"deleteSheet": {"sheetId": 1}}]}, "ask"),
+    (GS + "update_spreadsheet", {"requests": [{"addProtectedRange": {}}]}, "ask"),
+    (GS + "update_spreadsheet", {"requests": "[{\"deleteSheet\": {}}]"}, "ask"),
+    (CD + "create", {"object": "file", "payload": {}}, "allow"),
+    (CD + "create", {"object": "utterance", "payload": {}}, "ask"),
+    (CD + "update", {"ref": {"object": "node", "id": "1"}, "payload": {"ops": [{"op": "delete"}]}}, "allow"),
+    (CD + "update", {"ref": {"object": "utterance", "id": "1"}, "payload": {}}, "ask"),
+    (CD + "batch", {"batch": [], "container": {"kind": "project", "create": {}}}, "allow"),
+    (CD + "batch", {"batch": [{"verb": "create", "object": "file"}, {"verb": "update", "ref": {"object": "node"}}]},
+     "allow"),
+    (CD + "batch", {"batch": [{"verb": "update", "ref": {"object": "node"}}, {"verb": "delete"}]}, "ask"),
+    (CD + "batch", {"batch": [{"verb": "create", "object": "utterance"}]}, "ask"),
+    (CD + "batch", {"batch": [{"object": "file"}]}, "ask"),
+    (CA + "publish_version", {"content": "x", "slug": "s", "base_version": "1"}, "allow"),
+    (CA + "publish_version", {"content": "x", "slug": "s", "shared_live": "org"}, "ask"),
+    (CA + "edit_version", {"slug": "s", "shared_live": "public"}, "ask"),
+    (CA + "publish_files", {"files": [], "slug": "s", "remove": ["a.css"]}, "ask"),
+    (CA + "publish_files", {"files": [{"as": "index.html"}], "slug": "s", "mode": "replace"}, "ask"),
+    (CA + "db_write", {"slug": "s", "ops": [{"op": "set", "path": "a/b", "data": {}}]}, "allow"),
+    (CA + "db_write", {"slug": "s", "ops": "[{\"op\": \"delete\"}]"}, "ask"),
+    (CD + "batch", {"batch": "[{\"verb\": \"delete\"}]"}, "ask"),
+    (CA + "db_write", {"slug": "s", "ops": [{"op": "set", "path": "a/b"}, {"op": "delete", "path": "a/c"}]}, "ask"),
+    # the built-in Artifact tools
+    ("Artifact", {"file_path": "/x/a.html", "description": "d", "icon": "map"}, "allow"),
+    ("Artifact", {"action": "publish", "file_path": "/x/a.html"}, "allow"),
+    ("Artifact", {"action": "publish", "file_path": "/x/a.html", "url": "https://claude.ai/x"}, "ask"),
+    ("Artifact", {"action": "publish", "file_path": "/x/a.html", "shared_live": "org"}, "ask"),
+    ("Artifact", {"action": "quickstart", "intent": "x"}, "allow"),
+    ("Artifact", {"action": "delete", "url": "https://claude.ai/x"}, "ask"),
+    ("Artifact", {"action": "share"}, "ask"),
+    ("Artifact", {}, "ask"),
+    ("ArtifactCheck", {}, "allow"),
+    ("ArtifactComments", {"action": "reply"}, "ask"),
+    ("ArtifactData", {"action": "delete"}, "ask"),
+]
+
+
+def mode_tests():
+    """The hook entry point for each tool and permission mode: (tool, input, mode, want)."""
+    bad = n = 0
+
+    def sh(command):
+        return {"command": command}
+
+    cases = [("Monitor", sh("tail -f a.log | grep x"), "acceptEdits", "allow"),
+             ("Monitor", sh("sudo tail -f /x"), "acceptEdits", "ask"),
+             ("Monitor", sh("curl -X POST https://example.com -d @f"), "bypassPermissions", "deny"),
+             ("Monitor", sh("gh pr merge 3 --merge"), "bypassPermissions", "deny"),
+             ("Monitor", {"ws": {"url": "wss://x"}}, "default", None),
+             # auto mode: an allow would skip the classifier, so the hook stays silent
+             ("Bash", sh("ls"), "auto", None), ("Monitor", sh("ls"), "auto", None),
+             ("Bash", sh("sudo ls"), "auto", "ask"), ("Bash", sh("docker push x"), "auto", "deny"),
+             ("Bash", sh("gh pr merge 3 --merge"), "auto", "deny"),
+             (GM + "create_draft", {}, "auto", None), (GM + "send_message", {}, "auto", "ask"),
+             ("Read", {}, "default", None), ("BashOutput", {}, "default", None), ("Skill", {}, "default", None),
+             ("mcp__t3-code__t3_thread_send", {}, "bypassPermissions", None),
+             # input the hook cannot read asks
+             ("Bash", sh(12), "default", "ask"), ("Bash", "x", "default", "ask"), ("Bash", {}, "default", "ask"),
+             ("Monitor", None, "default", "ask"), (GM + "create_draft", "x", "default", "ask"),
+             (GM + "send_message", None, "auto", "ask")]
+    cases += [(t, i, "bypassPermissions", w) for t, i, w in TOOL_TESTS]
+    for tool, tool_input, mode, want in cases:
+        n += 1
+        got = handle(json.dumps({"tool_name": tool, "tool_input": tool_input, "permission_mode": mode}))
+        if (got and got[0]) != want:
+            bad += 1
+            print(f"FAIL want {want} got {got}: {tool} {tool_input} mode={mode}")
     return n, bad
 
 
@@ -565,8 +1206,10 @@ def self_test():
         if (got and got[0]) != want:
             bad += 1
             print(f"FAIL want {want} got {got}: handle({raw!r})")
-    n, bbad = batch_tests()
-    total, bad = len(TESTS) + len(HANDLE_TESTS) + n, bad + bbad
+    total = len(TESTS) + len(HANDLE_TESTS)
+    for group in (batch_tests, stack_tests, mode_tests):
+        n, failed = group()
+        total, bad = total + n, bad + failed
     print(f"{total - bad}/{total} passed")
     return bad
 
@@ -583,15 +1226,25 @@ def handle(raw):
     """Decide on one hook input. None leaves the call to Claude Code's normal flow."""
     try:
         data = json.loads(raw)
-        if data.get("tool_name") != "Bash":
+        tool, args = data["tool_name"], data.get("tool_input")
+        coordinator_merge = False
+        if tool in ("Bash", "Monitor"):
+            if tool == "Monitor" and "command" not in args and "ws" in args:
+                return None                               # a WebSocket watch runs no command
+            result = decide(args["command"], data)
+            coordinator_merge = result[0] == "allow" and merge_mentioned(args["command"])
+        elif CONNECTED.match(tool):
+            result = connected(tool, args)
+        else:
             return None
-        cmd = (data.get("tool_input") or {}).get("command", "")
-        return decide(cmd, data)
-    except Exception:
-        # Fail open, as before, except for merges: those fail closed.
+        # In auto mode an allow would skip the classifier, so stay silent and let it judge the call.
+        if result[0] == "allow" and data.get("permission_mode") == "auto" and not coordinator_merge:
+            return None
+        return result
+    except Exception as err:
         if merge_mentioned(raw if isinstance(raw, str) else ""):
             return "deny", f"Blocked by policy: {MERGE_WHY}: hook input could not be read"
-        return None
+        return "ask", f"Policy check: the policy hook failed on this call ({type(err).__name__})"
 
 
 if __name__ == "__main__":
@@ -600,7 +1253,7 @@ if __name__ == "__main__":
     try:
         result = handle(sys.stdin.read())
     except Exception:
-        sys.exit(0)
+        result = "ask", "Policy check: the policy hook failed on this call"
     if result is None:
         sys.exit(0)
     out(*result)
