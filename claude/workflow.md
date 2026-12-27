@@ -92,7 +92,7 @@ A bug or issue found during the work is recorded as the framework says, with a `
 ## Reviewers
 
 - A project's extra reviewers are subagents committed in its `.claude/agents/`; the block names each one and its trigger. Its own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item. Never copy a global reviewer into a project.
-- Review the finished branch, not each edit. A code commit made for Filipe's feedback after the PR opened gets one `code-reviewer` round before its push.
+- Review the finished branch, not each edit. A commit made for Filipe's feedback after the PR opened gets its rounds before its push, unless "Skip review" covers it: one of `code-reviewer` when it changes code, and one of each extra reviewer whose trigger that commit itself matches, whether it changes code or only docs or text.
 - Fix every critical issue and every NOT MET criterion, then run that reviewer again. Stop and report to Filipe when the same finding is still open after 2 fix rounds, or when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ).
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
 - Show `po-reviewer`'s verdict with the plan, and each reviewer's final verdict in the PR text.
