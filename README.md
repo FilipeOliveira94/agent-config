@@ -8,6 +8,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | --- | --- | --- |
 | `skills/<name>/` | Skills shared by Claude Code and Codex | Linked into `~/.claude/skills/`. Codex reads `~/.agents/skills/` directly |
 | `claude/workflow.md` | Dev workflow: language, roles, Size and Risk rating, review gates, model policy and escalation | Imported by `~/.claude/CLAUDE.md`, so every Claude Code session loads it |
+| `claude/workflow/` | The parts of the workflow only some sessions need: `batch-mode.md`, `ci.md`, `threads.md` | Read in place from `~/.agents/claude/workflow/` when `workflow.md` says so |
 | `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet) | Linked into `~/.claude/agents/` |
 | `claude/hooks/bash-policy.py` | The PreToolUse hook on Bash, Monitor and the connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts): denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
 | `docs/SECURITY.md` | What the guards protect, the realistic threats, what is not defended, and which guard covers what | Read in place |
@@ -15,7 +16,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `claude/templates/agent-workflow.md` | The "Agent workflow" block each project keeps in its `AGENTS.md` | Written by `tools/repo-starter/` for a new project; copied by hand into an existing one |
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
 | `claude/templates/pr-text.yml` | The PR-text check of the epics framework: a PR names its issue and its epic ("PRs and links" in `claude/frameworks/epics.md`); reads the prefix from `AGENTS.md` | Copied unchanged to `.github/workflows/pr-text.yml` |
-| `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs, the job shape that keeps billed minutes down, and the `ci` aggregate required check ("CI" in `workflow.md`) | Copied by hand into a project's PR workflow |
+| `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs, the job shape that keeps billed minutes down, and the `ci` aggregate required check (`claude/workflow/ci.md`) | Copied by hand into a project's PR workflow |
 | `claude/settings.fragment.json` | Default model and effort (Opus at medium), Opus as the fallback model | Merged into `~/.claude/settings.json` |
 | `tools/skill-export/` | `export_claude_ai.py`, which builds the claude.ai copy of a skill ("Skills in the Claude app") | Run by hand, not linked |
 | `tools/repo-starter/` | `repo_starter.py`, which creates a new project repo with this workflow in place ([its README](tools/repo-starter/README.md)) | Run by hand, not linked |

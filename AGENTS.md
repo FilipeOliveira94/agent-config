@@ -11,7 +11,7 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Profile:** reviewed
 - **Framework:** none (no roadmap; changes are tracked in the ledger and PRs)
 - **Language:** English for everything
-- **Hi risk here:** what agents are allowed to do (the "No agent merges…" rule, the review gates and the model policy in `claude/workflow.md`, and each reviewer's tools in `claude/agents/`); the default model and effort in `claude/settings.fragment.json`; `install.sh` steps that delete or overwrite files outside the repo (the link prune, the `settings.json` merge); anything that sends local files or data off the machine
+- **Hi risk here:** what agents are allowed to do (the "No agent merges…" rule, the review gates and the model policy in `claude/workflow.md`, everything in `claude/workflow/` and `skills/issue-cycle/`, and each reviewer's tools in `claude/agents/`); the default model and effort in `claude/settings.fragment.json`; `install.sh` steps that delete or overwrite files outside the repo (the link prune, the `settings.json` merge); anything that sends local files or data off the machine
 - **Extra reviewers:** none
 - **Skip review:** none. Changes under `skills/` and `claude/` change how agents work, so they get `code-reviewer` like code, not the docs-only skip. README.md, AGENTS.md and LICENSE are docs.
 - **Model exceptions:** none
