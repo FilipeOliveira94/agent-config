@@ -1114,6 +1114,10 @@ TOKEN_READS = [
     "gh auth <\"x\" token", "git 2>/dev/null credential fill", "gh auth status -th github.com",
     "gh auth --show-token status", "git add -A && git commit -m \"$(gh auth token)\"",
     "git add -A && git commit -m x && cat \"$HOME/.config/gh/hosts.yml\"",
+    # each bypass form of AGENTS.md "Guards", for the two folder rules
+    *[form.replace("PATH", path) for path in ("~/.config/gh/hosts.yml", "~/.t3/userdata/secrets/x") for form in (
+        "echo $(cat PATH)", "echo `cat PATH`", "bash <<EOF\ncat PATH\nEOF", "cat <<'EOF' | sh\ncat PATH\nEOF",
+        "cat \\\n PATH", "echo a\ncat PATH", "cat\u00a0PATH", "cat \u0661 PATH", "\"cat\" PATH", "sh -c \"cat PATH\"")],
     # round 2
     "pushd ~/.t3/userdata/secrets/files; cat ../x", "cd \"$T3CODE_HOME/userdata\" && cat secrets/x",
     "gh pr comment 3 --body \"$(bash <<'EOF'\ngh auth token\nEOF\n)\"", "bash -c \"$(cat <<'EOF'\ngh auth token\nEOF\n)\"",
