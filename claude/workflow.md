@@ -14,7 +14,7 @@ Filipe's development flow, loaded into every Claude Code session. Each project's
 | Role | Who | Does |
 | --- | --- | --- |
 | Owner | Filipe | Picks the issue, approves plans, reviews and merges the PR. In batch mode the coordinator takes over some of this ("Batch mode") |
-| Dev | Claude Opus in T3 Code, one thread per issue | Rates and plans the issue, implements it on a new branch from an up-to-date `main`, runs the checks and review gates, and opens the PR |
+| Dev | Claude Opus in T3 Code, one thread per issue | Rates and plans the issue, implements it on a new branch from an up-to-date `main`, runs the checks and review gates, commits, pushes the branch and opens the PR |
 | PO reviewer | `po-reviewer` subagent (Sonnet) | Checks plans and finished branches against the acceptance, scope and rating |
 | Code reviewer | `code-reviewer` subagent (Sonnet) | Checks the finished branch for bugs, security issues and regressions |
 
@@ -41,7 +41,7 @@ Every issue has two independent ratings: Size is how much work it is, Risk is ho
 | Hi | A mistake is silent or costly: a project hard rule, money math, authorization, secrets or crypto, personal data or LLM egress, deploy or publishing, production data, compliance or legal text, billing |
 
 - The block's "Hi risk here" line says what counts as Hi in the project.
-- Raise a rating when planning shows more work or risk, and say why. Never lower one without Filipe.
+- Raise a rating when planning or the work shows more work or risk, say why, and from then on follow the new rating's row ("What the rating decides"). Never lower one without Filipe.
 - The PR states the rating, expected and seen. The framework says when the roadmap records it; in between, the ledger holds it (`change-ledger finish --risk --size --seen-risk --seen-size`). A project that records no ratings has them in the plan and the PR.
 
 ## What the rating decides
@@ -104,7 +104,7 @@ Current versions: **Opus** means Opus 5.6 (`claude-opus-5-6`) and **Sonnet** mea
 | --- | --- | --- |
 | Opus, medium effort | Default for plans and implementation | Set when the thread starts |
 | Opus, high effort | Issues rated Hi risk or Lg size | Set when the thread starts, from the rating |
-| Opus, one effort step up (medium to high, high to `xhigh`) | Opus is stuck: either stop in "Reviewers", Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev stops and names the trigger; the plan may change instead |
+| Opus, one effort step up (medium to high, high to `xhigh`) | Opus is stuck: either stop in "Reviewers", Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev stops and names the trigger; Filipe may change the plan instead |
 
 - Fable is paused (Filipe, 2026-12-22). Do not use or propose it, even where a `Model exceptions` line allows it. Filipe ends the pause by changing this file.
 - Follow any other `Model exceptions` in the block.
@@ -144,7 +144,7 @@ A project is in batch mode while its block, on `origin/main` (or `origin/master`
 
 ### Level 3
 
-At level 3, agents plan, build and merge at every risk and size. Filipe settles the brief and reviews the finished product. Only this section and `batch-mode.md` override the rest of this file.
+At level 3, agents plan, build and merge at every risk and size. Filipe settles the brief and reviews the finished product. Level 3 changes the rest of this file only as this section and "Level 3" in `batch-mode.md` say.
 
 - **Who has it:** a project whose batch-mode line on `origin/main` starts exactly `- **Batch mode, level 3 (`. No other wording counts. A project whose merges reach production, or change what runs on Filipe's PC, cannot have it, and agent-config never does: treat such a line as ordinary batch mode and tell Filipe.
 - **Reserved decisions:** what a project's rules reserve for Filipe or someone else (new dependencies, a data model, what goes to an LLM, a physician's review) stays reserved.

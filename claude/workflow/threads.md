@@ -20,7 +20,7 @@ Read this before handing out an issue, starting a thread, switching a thread's e
 
 - Use `effort=high` for a Hi or Lg issue. `--option` needs `--provider` and `--model`; without it the thread takes the project's default effort in T3.
 - `t3 project list` finds the project; `t3 thread show <id>` reads the result.
-- The MCP tool `mcp__t3-code__t3_thread_launch` does the same, with the `modelSelection` below.
+- The MCP tool `mcp__t3-code__t3_thread_launch` (load it with ToolSearch) does the same: `modelSelection` as below, with the rating's effort, and a `workspaceStrategy` of type `worktree` from `origin/main`.
 
 ## Switch a thread's effort
 

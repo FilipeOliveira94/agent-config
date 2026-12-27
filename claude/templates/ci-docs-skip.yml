@@ -1,5 +1,5 @@
-# Docs-only skip and job shape for a project's PR workflow ("CI" in
-# ~/.agents/claude/workflow.md, including "Minute budget").
+# Docs-only skip and job shape for a project's PR workflow (the rules are in
+# ~/.agents/claude/workflow/ci.md).
 #
 # Copy the `changes` job into the project's PR workflow and add `needs: changes`
 # and the `if:` below to each heavy job. On a PR that only touches the docs
