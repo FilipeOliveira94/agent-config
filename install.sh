@@ -75,9 +75,9 @@ if ! grep -qxF "$IMPORT" "$CLAUDE_HOME/CLAUDE.md"; then
   echo "added $IMPORT to $CLAUDE_HOME/CLAUDE.md"
 fi
 
-# Default model, effort and the ask rule for the GitHub token, added to settings.json only where a
+# Default model, effort and the ask rules for the GitHub token, added to settings.json only where a
 # key is missing, so a value set with /model or /effort is never overwritten, and an existing
-# permissions.ask list does not get the rule. Not linked: Claude Code rewrites this file.
+# permissions.ask list does not get the rules. Not linked: Claude Code rewrites this file.
 SETTINGS="$CLAUDE_HOME/settings.json"
 if ! command -v python3 >/dev/null 2>&1; then
   echo "warning: python3 not found; add the keys of claude/settings.fragment.json to $SETTINGS by hand" >&2
