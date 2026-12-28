@@ -12,7 +12,7 @@ Read this in a project whose "Agent workflow" block has a `- **Batch mode …**`
 
 - A thread holds a batch of issues on one screen or area. Its one PR closes each of them (a `Closes #<N>` line per issue).
 - The batch takes the highest risk of its issues, and the size of the whole batch.
-- Med batches run on Opus medium, Hi or Lg ones on Opus high. Lo batches run on Sonnet only when the block's `Model exceptions` line says so.
+- Lo and Med batches below Lg run on Sonnet medium by default. Hi or Lg batches run on Opus high. Follow the project's `Model exceptions` line. A Codex fallback never takes coordinator or merge authority.
 
 ## Plans
 

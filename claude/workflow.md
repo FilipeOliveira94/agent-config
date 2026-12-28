@@ -14,13 +14,13 @@ Filipe's development flow, loaded into every Claude Code session. Each project's
 | Role | Who | Does |
 | --- | --- | --- |
 | Owner | Filipe | Picks the issue, approves plans, reviews and merges the PR. In batch mode the coordinator takes over some of this ("Batch mode") |
-| Dev | Claude Opus in T3 Code, one thread per issue | Rates and plans the issue, implements it on a new branch from an up-to-date `main`, runs the checks and review gates, commits, pushes the branch and opens the PR |
+| Dev | Claude in T3 Code by default, one thread per issue | Rates and plans the issue, implements it on a new branch from an up-to-date `main`, runs the checks and review gates, commits, pushes the branch and opens the PR |
 | PO reviewer | `po-reviewer` subagent (Sonnet) | Checks plans and finished branches against the acceptance, scope and rating |
 | Code reviewer | `code-reviewer` subagent (Sonnet) | Checks the finished branch for bugs, security issues and regressions |
 
 - No agent merges, deletes a branch, pushes `main` or deploys. Two exceptions: the batch-mode coordinator's merge, and `tools/repo-starter/`, which pushes the first commit of a repo it has just created, after Filipe's yes to its preview.
 - Agents create and update GitHub issues only as the project's framework file describes ("Framework"). They never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed, and an agent that adds a sub-issue to a closed epic reopens it.
-- There are no PO or reviewer bots, and no fallback to another provider.
+- Reviewers run as subagents. A Claude usage limit can trigger a manual Codex handoff under the Model policy.
 - The `bash-policy.py` hook denies every PR merge except the coordinator's, and any command whose text only mentions one. Pass such text in a file (`--body-file`, `git commit -F`).
 - Every project repo must have GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`), so nobody deletes a merged branch by hand.
 
@@ -48,8 +48,8 @@ Every issue has two independent ratings: Size is how much work it is, Risk is ho
 
 | Rating | Plan | Review gates (profile `reviewed`), including each extra reviewer whose trigger matches | Thread effort |
 | --- | --- | --- | --- |
-| Sm + Lo | Plan and implement straight through to the PR | `code-reviewer` | Opus medium |
-| Sm + Med, Md + Lo, Md + Med | Plan, then stop for Filipe's approval | `po-reviewer` on the plan; `code-reviewer`, then `po-reviewer` on the finished branch | Opus medium |
+| Sm + Lo | Plan and implement straight through to the PR | `code-reviewer` | Sonnet medium |
+| Sm + Med, Md + Lo, Md + Med | Plan, then stop for Filipe's approval | `po-reviewer` on the plan; `code-reviewer`, then `po-reviewer` on the finished branch | Sonnet medium |
 | Any Hi | Plan, then stop. The plan names the hard rules at stake and the tests written first | As above | Opus high |
 | Any Lg | Plan, then stop. The plan says whether to split it | As above | Opus high |
 
@@ -59,12 +59,12 @@ Every issue has two independent ratings: Size is how much work it is, Risk is ho
 - `po-reviewer` on the plan runs only when the plan stops. An issue that skips the stop keeps every other gate in its row, `po-reviewer` on the finished branch included.
 - In a batch-mode project, "Batch mode" below says who approves the plan, and `batch-mode.md` says which review gates and rounds run instead of these.
 - Apply the adjustments that come with an approval before implementing.
-- The effort is set when the thread starts. When `change-ledger start` warns that a Hi or Lg change runs below high, say so at the top of the plan. Without that warning, never ask Filipe to confirm your effort.
+- Set the model and effort when the thread starts. When `change-ledger start` warns that a Hi or Lg change runs below high, say so at the top of the plan. Without that warning, never ask Filipe to confirm your effort.
 
 ## Profiles
 
 - **reviewed:** the review gates apply.
-- **solo:** no reviewer subagents, Opus only. The Plan and effort columns still hold.
+- **solo:** no reviewer subagents. The Plan column and model policy, including the Codex handoff, still apply.
 - **No "Agent workflow" section:** ask Filipe for the profile, language, Hi-risk areas, extra reviewers and model exceptions, and propose the block from `~/.agents/claude/templates/agent-workflow.md`. Do not start the task until the block is in `AGENTS.md`.
 
 ## Change ledger
@@ -100,18 +100,21 @@ A bug or issue found during the work is recorded as the framework says, with a `
 
 ## Model policy
 
-Current versions: **Opus** means Opus 5.6 (`claude-opus-5-6`) and **Sonnet** means Sonnet 5.6 (`claude-sonnet-5-6`), in every project. Versions are named only in agent-config; a project's files say "Opus" or "Sonnet", except for a model its product or evals call.
+Current T3 models: **Sonnet** 5.6 (`claude-sonnet-5-6`), **Opus** 5.6 (`claude-opus-5-6`), **Haiku** 5.5 (`claude-haiku-5-5`), **GPT-6.2 Sol** (`gpt-6.2-sol`) and **GPT-6.3 Astra** (`gpt-6.3-astra`). Project rules refer to Claude model families. Keep versioned workflow IDs here and in agent-config's launch settings and instructions.
 
-| Model | When | Who decides |
-| --- | --- | --- |
-| Opus, medium effort | Default for plans and implementation | Set when the thread starts |
-| Opus, high effort | Issues rated Hi risk or Lg size | Set when the thread starts, from the rating |
-| Opus, one effort step up (medium to high, high to `xhigh`) | Opus is stuck: either stop in "Reviewers", Filipe rejected a plan twice on substance, or two failed hypotheses | Filipe, after the dev stops and names the trigger; Filipe may change the plan instead |
+| Model | When |
+| --- | --- |
+| Sonnet, medium | Default for Lo and Med issues below Lg. Use for ordinary SQL and dbt models, pipeline steps, application changes and tests. |
+| Opus, high | Start Hi or Lg issues here. Examples include CDC semantics, shared backfill machinery, money invariants and authorization. |
+| Haiku, low | Read-only discovery across the repo with Explore. |
+| GPT-6.2 Sol, medium | Independent, bounded Codex work such as test fixtures or CI diagnosis when assigned to Codex. Also the Sonnet-tier fallback. |
+| GPT-6.3 Astra, high | Opus-tier fallback for complex work. |
 
-- Fable is paused (Filipe, 2026-12-22). Do not use or propose it, even where a `Model exceptions` line allows it. Filipe ends the pause by changing this file.
-- Follow any other `Model exceptions` in the block.
-- The dev never switches its model or effort by itself. When a switch looks useful (the rating rose to Hi or Lg on a medium thread, or Opus is stuck), say so. Only Filipe decides; the dev may then carry it out as `~/.agents/claude/workflow/threads.md` says.
-- An effort that Filipe set above the rating's is allowed. Do not flag it.
+- Fable remains paused (Filipe, 2026-12-22), including in projects with a Fable exception. Filipe ends the pause by changing this file. Follow all other project model exceptions.
+- Ask Filipe before switching an active thread's model or effort. Propose Opus high before implementation whenever an initial or revised rating is Hi or Lg and the active thread is below that model or effort. A project exception or a model and effort Filipe explicitly approved for the issue can set a different route. Propose Opus high when Sonnet has tried two failed hypotheses. On Opus, propose one effort step up after two failed hypotheses, two substantive plan rejections, or a stop in Reviewers. Name the trigger. A higher effort Filipe already set is allowed.
+- On a Claude subscription usage limit, Filipe may authorize a manual Codex handoff following [the thread instructions](workflow/threads.md). Choose the fallback by the Claude model tier. Work in the same checkout and branch with the same plan approvals, project rules and review gates. Run every reviewer required by the rating and the project. Stop before PR delivery if a required reviewer is unavailable.
+- Use ChatGPT Images for image creation and editing. Use GPT for video scripts, storyboards and programmatically rendered clips where suitable. Check current OpenAI video generation availability when asked for generated footage. If none is available, say so before choosing a provider.
+- Use subscription sign-in and standard speed for normal work. Check the account's remaining allowance before starting a large independent task.
 
 ## T3 threads
 
@@ -172,4 +175,4 @@ The block's `Actions minutes:` line says whether the repo is public (free) or pr
 
 ## Code search
 
-Use Grep and Read, and the Explore subagent only for a broad "where is X" search across the repo, not for files you are about to edit. No code index or context tool is installed; do not propose one again without new evidence (README, "Code index and context tools").
+Use Grep and Read directly for known paths and symbols. Use the read-only Haiku Explore subagent for broad repository searches and ask for paths, symbols and a short summary. No code index or context tool is installed; do not propose one again without new evidence (README, "Code index and context tools").
