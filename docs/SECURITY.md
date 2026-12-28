@@ -40,7 +40,7 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 
 Filipe has **not** accepted these gaps (2026-12-27). A defence is planned for each. Until it exists, do not use a gap, and do not cite it as allowed. This repo is public, so the gaps are described by kind, without the exact forms.
 
-The gaps below from the GitHub token to the text patterns wait for a second hook that reads commands with a real shell parser. Filipe approved it on 2026-12-27. It will only log at first, and Filipe decides from the log whether it starts asking.
+The gaps below from the GitHub token to the text patterns wait for a second hook that reads commands with a real shell parser. Filipe approved it on 2026-12-27. It will only log at first, and Filipe decides from the log whether it starts asking. It will not close all of them: what runs inside a script or a program stays invisible to any command reader.
 
 - **A merge the hook does not see:** one hidden in a script, a `make` target or a `gh` alias, and the other gaps the README lists under "Hooks". They will be closed, or put to Filipe one by one.
 - **Shell reads of the GitHub token, and of T3's own secrets outside `secrets/files/`.** The settings rule `Bash(gh auth token*)` asks for the usual command that prints the token. It misses the same command written another way, other commands that print the token, and reads of the file that holds it. No rule covers T3's secrets in the shell. The Read tool is denied `gh`'s folder.
