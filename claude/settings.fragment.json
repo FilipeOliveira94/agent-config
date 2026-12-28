@@ -9,7 +9,10 @@
       "Bash(gh auth token*)",
       "Bash(gh auth *token*)",
       "Bash(gh auth status *-t*)",
-      "Bash(gh config get*token*)"
+      "Bash(gh config get*token*)",
+      "Bash(gh auth status -*t*)",
+      "Bash(gh auth git-credential*)",
+      "Bash(git credential*)"
     ]
   }
 }

@@ -31,7 +31,7 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 | --- | --- | --- |
 | `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, the common upload commands and `rm` of `/` or `~`. Asks for data loss, force pushes, `sudo`, and reads of `.env`, `~/.ssh`, `~/.aws` and Claude's credentials | Its own error asks. If the file is missing, crashes or passes its time limit, the call is refused (`onFailure` in the README, "Hooks"). Without that setting, only the settings rules are left |
 | The same hook, on connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts) | Reading, drafting and editing are free. Sending, sharing, publishing to others, deleting, calendar changes and any unknown tool ask, in every permission mode | Refused in the same way. Without that setting, the settings `ask` rules still cover the known send, share and delete tools, but not unknown tools or a call that is risky only because of its input |
-| `permissions` in `~/.claude/settings.json` | Denies reading secrets with the Read tool, and with the common shell file commands (`cat`, `grep`, `cp`) when they name the file (a `.env` only under the folder the thread started in). This covers `gh`'s folder and T3's own keys. Asks for a short list of destructive commands and for the usual `gh` commands that print the GitHub token, even when the hook allows | No second check on the Read tool. A script or program that opens the file is not stopped |
+| `permissions` in `~/.claude/settings.json` | Denies reading secrets with the Read tool, and with the common shell file commands (`cat`, `grep`, `cp`) when they name the file (a `.env` only under the folder the thread started in). This covers `gh`'s folder and T3's own keys. Asks for a short list of destructive commands and for the `gh` and `git` commands known to print the GitHub token, even when the hook allows | No second check on the Read tool. A script or program that opens the file is not stopped |
 | Claude Code's own checks | Edits to protected folders such as `.git` and `.claude`: ask in auto-accept-edits, go to the classifier in auto mode | Not made in full access |
 | Auto mode's classifier | Judges what no rule decided. The hook stays silent in auto mode, because its "allow" would skip the classifier | An allow rule in the settings also skips it |
 | Reviews, CI and branch protection | What reaches `main` | Filipe reads the PR |
@@ -41,8 +41,6 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 Filipe has **not** accepted these gaps (answered 2026-12-28). Until a defence exists, do not use a gap, and do not cite it as allowed. This repo is public, so the gaps are described by kind, without the exact forms.
 
 - **A merge the hook does not see:** one hidden in a script, a `make` target or a `gh` alias, and the other gaps the README lists under "Hooks". No command reader can see inside a script. A separate GitHub account for agents could close this gap; Filipe has not decided on it ([#58](https://github.com/FilipeOliveira94/agent-config/issues/58)).
-- **A destructive command the hook misreads,** in one of the forms listed under "Commands the hook misreads" below. Filipe accepted those forms for secrets only, and has not decided on this one.
-- **Other commands that print the GitHub token,** or a usual one spelled in a way the settings rules do not match. The rules cover the usual forms only. Filipe has not decided on the rest.
 
 A defence against the next two is being planned: Filipe wants them closed.
 
@@ -53,8 +51,9 @@ A defence against the next two is being planned: Filipe wants them closed.
 
 - **An agent or a person set on getting around the rules.** The hook reads command text, so text that is hidden or encoded gets past it. It is a guard rail, not a sandbox. This does not accept anything under "Not stopped yet, planned".
 - **Edits to a Doc or Sheet that is already shared.** Others see them at once, and the tool's input does not say it is shared. The same goes for a page republished in the thread that made it, if it was shared in between.
-- **The GitHub token or T3's own keys read by a script or a program.** The settings rules stop the common file commands, not a program that opens the file. Commands that print the token are a separate gap, still open (see above).
-- **Commands the hook misreads,** because it matches text and does not parse the shell. Only the risk to secrets is accepted. A merge, an upload caused by outside text or a destructive command that hides in one of these forms is still an open gap (see above):
+- **The GitHub token or T3's own keys read by a script or a program.** The settings rules stop the common file commands, not a program that opens the file.
+- **A rarer spelling of a command that prints the GitHub token.** The settings rules ask for the known commands in their usual forms.
+- **Commands the hook misreads,** because it matches text and does not parse the shell. What is accepted is the risk to secrets and of a destructive command, such as a volume delete. The usual forms of the destructive commands the hook looks for still ask, such as `git reset --hard`, a force push or a delete of another stack's volumes. A merge, or an upload caused by outside text, that hides in one of these forms is still an open gap (see above):
   - a secret or `.env` file handed to a `gh` or `git` command, which can publish it;
   - a command inside other text, such as a PR description, a commit message, a heredoc or another command's quotes;
   - lines that look like a heredoc's data, though bash runs them;
@@ -64,9 +63,9 @@ A defence against the next two is being planned: Filipe wants them closed.
 - **Tools outside the list above:** T3 Code's own tools (its preview browser could press a Send button), other MCP servers, other providers' agents, and claude.ai chats. This accepts an honest mistake with them, not outside text that uses them (see above).
 - **A compromised dependency, PC or account.** Agents run with Filipe's rights, so no rule here would hold.
 
-Filipe accepted the republished page and the compromised dependency on 2026-12-27, and the two bullets on secrets (scripts or programs that read the token or T3's keys, and misread commands) on 2026-12-28. In 41 days of recorded commands (about 84,000), the misread ones were everyday work, mostly reads of throwaway `.env` files, and closing them would have cost more false alarms than it was worth.
+Filipe accepted the republished page and the compromised dependency on 2026-12-27, and the token and T3 key reads by scripts or programs, the rarer token spellings and the misread commands on 2026-12-28. In 41 days of recorded commands (about 84,000), the misread ones were everyday work, mostly reads of throwaway `.env` files, and closing them would have cost more false alarms than it was worth.
 
-Accepted means that no further guard is planned. It does not allow agents to do it: printing, committing or publishing a secret is still a mistake (threat 3).
+Accepted means that no further guard is planned. It does not allow agents to do it: deleting data nobody asked to delete (threat 1), or printing, committing or publishing a secret (threat 3), is still a mistake.
 
 ## How to use this
 
