@@ -171,7 +171,7 @@ Extra reviewers are subagent files in the project's own `.claude/agents/`; the t
 
 ## Claude Max and ChatGPT Plus
 
-Use Claude for the main coding thread and Codex for assigned independent work or an approved Claude quota handoff. See the [model policy](claude/workflow.md#model-policy) and [T3 handoff](claude/workflow/threads.md#continue-in-codex-after-a-claude-usage-limit) for model tiers and review gates. Use ChatGPT Images for image assets.
+Use Claude for the main coding thread and Codex for assigned independent work or a Claude quota handoff in a project approved for OpenAI. See the [model policy](claude/workflow.md#model-policy) and [T3 handoff](claude/workflow/threads.md#continue-in-codex-after-a-claude-usage-limit) for model tiers and review gates. Use ChatGPT Images for image assets.
 
 For an existing Claude setup, run the installer after updating the live checkout to link Explore and add the Sonnet effort entry. Choose Sonnet 5.6 medium as the Claude Code and T3 default and remove the legacy `fallbackModel: ["claude-opus-5-6"]` entry from the user settings if present. The installer adds missing settings and leaves existing values in place.
 

@@ -28,9 +28,9 @@ After Filipe approves, use T3's model selector or `t3_thread_configure` for the 
 
 ## Continue in Codex after a Claude usage limit
 
-Use this path after a confirmed subscription usage limit and Filipe's approval for the handoff. Check that the project permits its content to go to OpenAI, including for private repositories. A refusal or policy restriction ends this path.
+Use this path after a confirmed Claude subscription usage limit. The handoff needs no per-switch approval. Use this route only when the project rules or a prior decision by Filipe explicitly permit sending that project's content to OpenAI. If permission is unclear or a policy restricts the transfer, stop.
 
-1. Filipe or the coordinating thread prepares the handoff from the current worktree and available status. Record the current branch, worktree, accepted plan, state of the edits and checks, and the next required review. Use a short handoff with paths and status. Keep full transcripts, credentials, personal information and production records out of it. Use synthetic fixtures.
+1. Filipe, the coordinator, or another thread with access to the approved project prepares the handoff from the current worktree and available status. Record the current branch, worktree, accepted plan, state of the edits and checks, and the next required review. Use a short handoff with paths and status. Keep full transcripts, credentials, personal information and production records out of it. Use synthetic fixtures.
 2. Select `gpt-6.2-sol` with `reasoningEffort=medium` for a Sonnet thread, or `gpt-6.3-astra` with `reasoningEffort=high` for an Opus thread. Resume the single issue in the existing thread, worktree and branch. Use a fresh provider session for the first Codex turn (`freshContext: true` with `t3_thread_send`) and send only the handoff. If the installed T3 cannot switch with fresh context, stop and report it.
 3. Apply the Codex rules below. Record the fallback model and effort in the ledger's Questions and decisions so the original start record is preserved.
 4. Resume at the next unchecked step.
