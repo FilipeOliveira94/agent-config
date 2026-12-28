@@ -42,11 +42,15 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 
 ### Hooks
 
-`~/.claude/settings.json` registers the hook as a `PreToolUse` command (`/home/<you>/.claude/hooks/bash-policy.py`, timeout 10) with the matcher below. The `^(…)$` matters: without it Claude Code matches the pattern anywhere in a tool's name.
+`~/.claude/settings.json` registers the hook as a `PreToolUse` command (`/home/<you>/.claude/hooks/bash-policy.py`, `"timeout": 10`, `"onFailure": "block"`) with the matcher below. The `^(…)$` matters: without it Claude Code matches the pattern anywhere in a tool's name.
 
 ```text
 ^(Bash|Monitor|Artifact.*|mcp__claude_ai_.*|mcp__claude-artifacts__.*)$
 ```
+
+`"onFailure": "block"` (Claude Code 2.1.295 or later) refuses the call when the hook cannot decide: it passes its time limit, crashes or is missing. Without it, Claude Code runs the call. It covers everything the matcher names, connected tools included.
+
+If every Bash, Monitor, artifact or connected-tool call is refused with `blocking because onFailure is "block"`, the hook file is missing or broken, and no agent can repair it with Bash. In a terminal, check that `~/.agents` is on an up-to-date `main`, run `~/.agents/install.sh`, then `~/.claude/hooks/bash-policy.py --test`. If only one very long command is refused with `timed out`, the hook is fine: put the long text in a file or split the command.
 
 `install.sh` does not add that entry, and the only permission it can add is the token rule in `permissions.ask` (below). The other steps are by hand.
 
@@ -61,7 +65,7 @@ The hook runs on every matching call, so open sessions use the new file at once.
 
 Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/main` (or `origin/master`) ref has a `- **Batch mode` line in its "Agent workflow" section. The hook reads that local ref, so after the PR that removes the line merges, the allowance lasts until that main checkout fetches: pull (or fetch) it.
 
-`permissions.ask` in `~/.claude/settings.json` is a backstop for when the hook is missing or times out, and it beats the hook's allow. Keep there the connected tools that always send, share or delete, and `Bash(gh auth token*)`, which asks before the usual command that prints the GitHub token. The hook allows that command, so this rule is the only thing that asks. It does not catch every way to read the token (`docs/SECURITY.md`). `install.sh` adds the rule only when `permissions.ask` does not exist yet; otherwise add it by hand. Leave out `Bash(crontab*)`, `Bash(docker volume rm*)` and `Bash(dd *)`: they would ask again about calls the hook allows.
+`permissions.ask` in `~/.claude/settings.json` is a backstop for when the hook is not registered, and it beats the hook's allow. Keep there the connected tools that always send, share or delete, and `Bash(gh auth token*)`, which asks before the usual command that prints the GitHub token. The hook allows that command, so this rule is the only thing that asks. It does not catch every way to read the token (`docs/SECURITY.md`). `install.sh` adds the rule only when `permissions.ask` does not exist yet; otherwise add it by hand. Leave out `Bash(crontab*)`, `Bash(docker volume rm*)` and `Bash(dd *)`: they would ask again about calls the hook allows.
 
 The merge rule is a guard rail against mistakes, not a security boundary. It cannot see a PR's risk: which PRs may merge (Lo and Med, or Hi in a level 3 project) is the coordinator's rule, and a Hi PR merged by mistake is not blocked. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), a main-session thread that `cd`s into the batch-mode main checkout (the hook checks where the command runs, not which thread runs it), or an agent that clones a batch-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook. These gaps are not accepted: closing them is planned ("Not stopped yet, planned" in `docs/SECURITY.md`).
 

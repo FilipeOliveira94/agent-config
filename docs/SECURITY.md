@@ -29,8 +29,8 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 
 | Guard | Covers | If it fails |
 | --- | --- | --- |
-| `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, the common upload commands and `rm` of `/` or `~`. Asks for data loss, force pushes, `sudo`, and reads of `.env`, `~/.ssh`, `~/.aws` and Claude's credentials | Its own error asks. If the file is missing or times out, only the settings rules are left |
-| The same hook, on connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts) | Reading, drafting and editing are free. Sending, sharing, publishing to others, deleting, calendar changes and any unknown tool ask, in every permission mode | The settings `ask` rules still cover the known send, share and delete tools, but not unknown tools or a call that is risky only because of its input |
+| `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, the common upload commands and `rm` of `/` or `~`. Asks for data loss, force pushes, `sudo`, and reads of `.env`, `~/.ssh`, `~/.aws` and Claude's credentials | Its own error asks. If the file is missing, crashes or passes its time limit, the call is refused (`onFailure` in the README, "Hooks"). Without that setting, only the settings rules are left |
+| The same hook, on connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts) | Reading, drafting and editing are free. Sending, sharing, publishing to others, deleting, calendar changes and any unknown tool ask, in every permission mode | Refused in the same way. Without that setting, the settings `ask` rules still cover the known send, share and delete tools, but not unknown tools or a call that is risky only because of its input |
 | `permissions` in `~/.claude/settings.json` | Denies reading secrets with the Read tool. Asks for a short list of destructive commands and for the usual command that prints the GitHub token, even when the hook allows | No second check on the Read tool |
 | Claude Code's own checks | Edits to protected folders such as `.git` and `.claude`: ask in auto-accept-edits, go to the classifier in auto mode | Not made in full access |
 | Auto mode's classifier | Judges what no rule decided. The hook stays silent in auto mode, because its "allow" would skip the classifier | An allow rule in the settings also skips it |
@@ -40,7 +40,7 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 
 Filipe has **not** accepted these gaps (2026-12-27). A defence is planned for each. Until it exists, do not use a gap, and do not cite it as allowed. This repo is public, so the gaps are described by kind, without the exact forms.
 
-The gaps below from the GitHub token to the slow check wait for a redesign, which will compare a real shell parser with the current text patterns. Filipe decides when it starts.
+The gaps below from the GitHub token to the text patterns wait for a second hook that reads commands with a real shell parser. Filipe approved it on 2026-12-27. It will only log at first, and Filipe decides from the log whether it starts asking. It will not close all of them: what runs inside a script or a program stays invisible to any command reader.
 
 - **A merge the hook does not see:** one hidden in a script, a `make` target or a `gh` alias, and the other gaps the README lists under "Hooks". They will be closed, or put to Filipe one by one.
 - **Shell reads of the GitHub token, and of T3's own secrets outside `secrets/files/`.** The settings rule `Bash(gh auth token*)` asks for the usual command that prints the token. It misses the same command written another way, other commands that print the token, and reads of the file that holds it. No rule covers T3's secrets in the shell. The Read tool is denied `gh`'s folder.
@@ -48,7 +48,6 @@ The gaps below from the GitHub token to the slow check wait for a redesign, whic
 - **Text that bash runs inside other text:** a command inside a PR description, a commit message or a heredoc, or inside another command's quotes. The hook takes some of it for plain text.
 - **Lines the hook takes for data because they look like a heredoc,** though bash runs them.
 - **A secret path or a command that the text patterns do not recognize:** split by quotes, built at run time, reached through a parent folder, read by a script or a program, or run through the Windows version of a tool.
-- **A check that is too slow.** When the hook passes its time limit, only the settings rules are left. Very long or unusual input can cause this.
 - **Outside text that makes an agent do harm,** such as sending a local file to an outside host or changing another project. Today the hook blocks the common upload commands (`curl` or `wget` with data, `scp`, a gist), not every way a shell command can send data, and connected tools ask before they send or share. Nothing stops the agent's other tools, or a change to another project.
 - **Data carried out in the URL of a GET request,** by `curl`, WebFetch or a spreadsheet formula. This is one way the gap above could be used. Reading the web has to keep working, so the defence cannot be a ban on GET requests.
 
