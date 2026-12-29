@@ -37,7 +37,7 @@ from pathlib import Path
 
 # CREATE ... IF NOT EXISTS never changes a table that already exists: bumping SCHEMA_VERSION needs an
 # entry in MIGRATIONS with the statements that take version N-1 to N.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 TOKEN_TABLES = """CREATE TABLE IF NOT EXISTS token_sessions (  -- Claude Code transcripts already read
   session_id TEXT PRIMARY KEY,  -- the transcript's file name
   file_size  INTEGER,           -- bytes of the session's transcripts at the last read
@@ -63,9 +63,23 @@ CREATE TABLE IF NOT EXISTS token_usage (  -- a session's calls in one project, o
 );
 CREATE INDEX IF NOT EXISTS token_usage_change ON token_usage(change_id);
 CREATE INDEX IF NOT EXISTS token_usage_session ON token_usage(session_id);"""
+MODEL_TABLE = """CREATE TABLE IF NOT EXISTS thread_models (
+  source TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  session_id TEXT,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  requested_effort TEXT,
+  observed_at TEXT,
+  PRIMARY KEY (source, record_id, provider, model)
+);"""
+MODEL_SESSION_INDEX = """CREATE INDEX IF NOT EXISTS thread_models_session
+  ON thread_models(source, session_id, provider, model);"""
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     2: ("ALTER TABLE events ADD COLUMN source TEXT", "ALTER TABLE lessons ADD COLUMN source TEXT"),
     3: ("ALTER TABLE changes ADD COLUMN sessions TEXT", *TOKEN_TABLES.split(";\n")),
+    4: (MODEL_TABLE, MODEL_SESSION_INDEX),
 }
 VIEWS_VERSION = "2"
 
@@ -325,7 +339,7 @@ CREATE TABLE IF NOT EXISTS issues (   -- mirror of the roadmap on the default br
   PRIMARY KEY (project, issue)
 );
 
-""" + TOKEN_TABLES + "\n"
+""" + TOKEN_TABLES + "\n" + MODEL_TABLE + "\n" + MODEL_SESSION_INDEX + "\n"
 
 VIEWS = f"""
 CREATE VIEW v_changes AS
@@ -3083,6 +3097,7 @@ def sync(con, names: list[str] | None = None, limit: int = 100, roadmaps: bool =
     if tokens:
         read, matched = sync_tokens(con)
         report(f"transcripts: {read} sessions read; {matched} session slices (project and branch) matched to a change")
+        sync_thread_models(con)
     return ok
 
 
@@ -3739,6 +3754,35 @@ def behind_line(top) -> str | None:
     return None
 
 
+def model_provider(model: str) -> str:
+    if model.startswith("claude-"):
+        return "anthropic"
+    if model.startswith(("gpt-", "codex-")):
+        return "openai"
+    return "unknown"
+
+
+def record_model_use(con, cid: int, model: str, effort: str | None, provider: str | None) -> bool:
+    """Keep the start record and each subsequent change of model, effort or provider."""
+    route = (provider_name(provider) if provider else model_provider(model), model, effort)
+    latest = con.execute(
+        "SELECT actor, verdict, reason FROM events WHERE change_id = ? AND kind = 'model_use' ORDER BY id DESC LIMIT 1",
+        (cid,),
+    ).fetchone()
+    if latest is not None and tuple(latest)[:2] == route[:2] and (effort is None or latest["reason"] == effort):
+        return False
+    add_event(con, cid, "model_use", actor=route[0], verdict=route[1], reason=route[2])
+    return True
+
+
+def cmd_model_use(args) -> None:
+    con = connect()
+    row = resolve_change(con, args)
+    recorded = record_model_use(con, row["id"], args.model, args.effort, args.provider)
+    con.commit()
+    print(f"#{row['id']} model use {'recorded' if recorded else 'already current'}")
+
+
 def cmd_start(args) -> None:
     con = connect()
     project, info = here(con, args.project)
@@ -3785,6 +3829,8 @@ def cmd_start(args) -> None:
                   note=f"expected risk {risk or '-'}, size {size or '-'}" + (f"; {args.rating_note}" if args.rating_note else ""))
         con.commit()
         cid, headline = cur.lastrowid, change_line(get_change(con, cur.lastrowid))
+    if model:
+        record_model_use(con, cid, model, effort, args.provider)
     record_session(con, cid)
     con.commit()
     print(headline)
@@ -4171,6 +4217,133 @@ def cmd_lesson(args) -> None:
           + (f" · target {args.target}" if args.target else ""))
 
 
+def object_json(value) -> dict:
+    try:
+        obj = json.loads(value or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+def provider_name(provider: str) -> str:
+    return {"claudeAgent": "anthropic", "claude": "anthropic", "codex": "openai"}.get(provider, provider)
+
+
+def selection_effort(selection) -> str | None:
+    if not isinstance(selection, dict):
+        return None
+    options = selection.get("options")
+    if isinstance(options, list):
+        for option in options:
+            if isinstance(option, dict) and option.get("id") in {"effort", "reasoningEffort"}:
+                return _text(option.get("value"))
+    return None
+
+
+def t3_model_rows():
+    path = t3_home() / "userdata" / "statev2.sqlite"
+    if not path.is_file():
+        return
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)) as db:
+            turns = db.execute("""
+                SELECT t.provider_turn_id, t.thread_id, p.payload_json, COALESCE(p.driver, p.provider, p.provider_instance_id),
+                       t.started_at, t.payload_json, r.payload_json
+                FROM orchestration_v2_projection_provider_turns t
+                JOIN orchestration_v2_projection_provider_threads p USING (provider_thread_id)
+                LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = t.run_attempt_id
+                LEFT JOIN orchestration_v2_projection_runs r USING (run_id)
+            """)
+            for record, thread, provider_payload, provider, stamp, payload, run in turns:
+                native = object_json(provider_payload).get("nativeThreadRef")
+                session = _text(native.get("nativeId")) if isinstance(native, dict) else None
+                turn = object_json(payload)
+                usage = turn.get("turnTokenUsage")
+                models = usage.get("models") if isinstance(usage, dict) else None
+                observed = {x for x in models if _text(x)} if isinstance(models, list) else set()
+                if not observed and _text(turn.get("model")):
+                    observed.add(turn["model"])
+                effort = selection_effort(object_json(run).get("modelSelection")) if len(observed) == 1 else None
+                for model in sorted(observed):
+                    yield ("t3-turn", record, thread, session, provider_name(provider or "unknown"),
+                           model, effort, stamp)
+            native = db.execute("""
+                SELECT subagent_id, thread_id, COALESCE(driver, provider, provider_instance_id), started_at, payload_json
+                FROM orchestration_v2_projection_subagents
+                WHERE origin = 'provider_native' AND started_at IS NOT NULL
+            """)
+            for record, thread, provider, stamp, payload in native:
+                subagent = object_json(payload)
+                if model := _text(subagent.get("model")):
+                    yield ("t3-subagent", record, thread, None, provider_name(provider or "unknown"),
+                           model, selection_effort(subagent.get("modelSelection")), stamp)
+    except sqlite3.Error:
+        warn("could not read T3 model metadata from the installed state schema")
+
+
+def codex_model_rows():
+    root = Path(os.environ.get("CHANGE_LEDGER_CODEX") or os.environ.get("CODEX_HOME")
+                or Path.home() / ".codex").expanduser()
+    paths = list((root / "sessions").rglob("*.jsonl")) + list((root / "archived_sessions").glob("*.jsonl"))
+    for path in paths:
+        session = None
+        provider = None
+        try:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    entry = object_json(line)
+                    payload = entry.get("payload")
+                    if not isinstance(payload, dict):
+                        continue
+                    if entry.get("type") == "session_meta":
+                        session = _text(payload.get("id"))
+                        provider = _text(payload.get("model_provider"))
+                    elif entry.get("type") == "turn_context" and session and provider:
+                        model, turn = _text(payload.get("model")), _text(payload.get("turn_id"))
+                        if model and turn:
+                            yield ("codex-session", turn, session, session, provider_name(provider),
+                                   model, _text(payload.get("effort")), _text(entry.get("timestamp")))
+        except OSError:
+            continue
+
+
+def sync_thread_models(con) -> None:
+    records = [*t3_model_rows(), *codex_model_rows()]
+    con.executemany("""INSERT INTO thread_models VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source, record_id, provider, model) DO UPDATE SET
+        requested_effort = COALESCE(excluded.requested_effort, thread_models.requested_effort),
+        session_id = COALESCE(excluded.session_id, thread_models.session_id)""",
+        records)
+    con.commit()
+
+
+def thread_model_rows(con):
+    """Register across all threads. Reuse the existing Claude transcript catalogue."""
+    return con.execute("""
+        SELECT t.thread_id, t.provider, t.model, t.requested_effort, t.observed_at, t.source
+          FROM thread_models t
+         WHERE t.source != 'codex-session' OR NOT EXISTS (
+             SELECT 1 FROM thread_models p WHERE p.source = 't3-turn'
+             AND p.session_id = t.session_id AND p.provider = t.provider AND p.model = t.model)
+        UNION ALL
+        SELECT u.session_id, 'anthropic', m.value, NULL, MAX(u.last_ts), 'claude-transcript'
+          FROM token_usage u, json_each(u.models) m
+         WHERE NOT EXISTS (
+             SELECT 1 FROM thread_models p WHERE p.source = 't3-turn'
+             AND p.session_id = u.session_id AND p.provider = 'anthropic' AND p.model = m.value)
+         GROUP BY u.session_id, m.value
+    """)
+
+
+def cmd_thread_models(args) -> None:
+    con = connect()
+    rows = [row for row in thread_model_rows(con) if not args.thread or row["thread_id"] == args.thread]
+    rows.sort(key=lambda row: (row["observed_at"] or "", row["thread_id"]), reverse=True)
+    print(md_table(["Thread or session", "Provider", "Model", "Requested effort", "Source"],
+                   [[row["thread_id"], row["provider"], row["model"], row["requested_effort"] or "-",
+                     row["source"]] for row in rows[:args.limit]]))
+
+
 def cmd_sync(args) -> None:
     con = connect()
     names = [args.project] if args.project else None
@@ -4435,6 +4608,48 @@ def print_tokens(con, project: str | None, since: str | None, rows: list[dict]) 
     return sum(1 for r in rows if r["source"] == "agent" and not r["bot"] and r["pr"] and not r["tokens"])
 
 
+def print_model_stats(con, rows: list[dict]) -> None:
+    routes = {}
+    for event in con.execute("SELECT change_id, actor, verdict FROM events WHERE kind = 'model_use'"):
+        routes.setdefault(event["change_id"], set()).add((event["actor"], event["verdict"]))
+
+    for usage in con.execute("SELECT change_id, models FROM token_usage WHERE change_id IS NOT NULL"):
+        routes.setdefault(usage["change_id"], set()).update(
+            ("anthropic", model) for model in json_list(usage["models"]) if _text(model))
+    by_thread = {}
+    for change in con.execute("SELECT id, created_at, thread, sessions FROM changes"):
+        ids = set(json_list(change["sessions"]))
+        if change["thread"]:
+            ids.add(change["thread"])
+        for key in ids:
+            by_thread.setdefault(key, []).append(dict(change))
+    for registered in thread_model_rows(con):
+        change_id = _latest_before(by_thread.get(registered["thread_id"], []), registered["observed_at"])
+        if change_id is not None:
+            routes.setdefault(change_id, set()).add((registered["provider"], registered["model"]))
+    groups = {}
+    for row in rows:
+        if row["bot"]:
+            continue
+        used = set(routes.get(row["id"], ()))
+        if row["model"] and all(model != row["model"] for _, model in used):
+            used.add((model_provider(row["model"]), row["model"]))
+        for route in used:
+            groups.setdefault(route, []).append(row)
+
+    if groups:
+        print("\n### Outcomes by recorded provider and model (any role)\n")
+        print("A change that used multiple models contributes to each model's row. "
+              "Compare the ratings and sample sizes before interpreting differences.\n")
+        table = []
+        for (provider, model), changes in sorted(groups.items()):
+            merged = sum(r["status"] == "merged" for r in changes)
+            clean = sum(r["outcome"] == "clean" for r in changes)
+            high_risk = sum((r["risk_seen"] or r["risk_expected"]) == "Hi" for r in changes)
+            table.append([provider, model, len(changes), high_risk, merged, clean, pct(clean, merged)])
+        print(md_table(["Provider", "Model", "Changes", "Hi risk", "Merged", "Clean", "Clean rate"], table))
+
+
 def cmd_stats(args) -> None:
     con = connect()
     if args.sync:
@@ -4470,7 +4685,9 @@ def cmd_stats(args) -> None:
     print("\n### Clean merges by measured size (code lines)\n")
     print(md_table(["Measured size", "Merged", "Clean", "Clean rate"],
                    [[k, n, c, pct(c, n)] for k, (n, c) in total["clean_by_size"].items()]))
-    no_tokens = print_tokens(con, args.project, since, load_rows(con, args.project, since))
+    rows = load_rows(con, args.project, since)
+    print_model_stats(con, rows)
+    no_tokens = print_tokens(con, args.project, since, rows)
     gaps = []
     if no_tokens:
         gaps.append(f"{no_tokens} agent changes with a PR but no token data (their transcripts were deleted "
@@ -4610,6 +4827,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--size", help="expected size: Sm, Md or Lg")
     p.add_argument("--rating-note", help="one line of reasoning for the rating")
     p.add_argument("--model", help="the dev's model id, e.g. claude-opus-5-6")
+    p.add_argument("--provider", help="provider for the dev model, inferred for common model IDs")
     p.add_argument("--effort", help="the dev's effort (default: $CLAUDE_EFFORT)")
     p.add_argument("--thread", help="T3 thread id (default: $T3CODE_THREAD_ID)")
     p.add_argument("--project", help="project name, when not running inside its checkout")
@@ -4663,6 +4881,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--id", type=int)
     p.add_argument("--project")
 
+    p = add("model-use", cmd_model_use, "record the current provider, model and effort on a change")
+    p.add_argument("--model", required=True)
+    p.add_argument("--provider", help="provider, inferred for common model IDs")
+    p.add_argument("--effort")
+    p.add_argument("--id", type=int)
+    p.add_argument("--project")
+
     p = add("lesson", cmd_lesson, "record what would have prevented a question or rework; list or close lessons")
     p.add_argument("text", nargs="?", help="the lesson, in one line")
     p.add_argument("--target", help="where the fix belongs: AGENTS.md, workflow.md, the issue text, a test, CI...")
@@ -4681,6 +4906,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-roadmaps", action="store_true", help="skip the roadmap mirror")
     p.add_argument("--no-tokens", action="store_true", help="skip reading Claude Code's local transcripts")
     p.add_argument("--quiet", action="store_true")
+
+    p = add("thread-models", cmd_thread_models, "show model use across local threads and sessions")
+    p.add_argument("--thread")
+    p.add_argument("--limit", type=int, default=50)
 
     p = add("brief", cmd_brief, "what `start` prints: open PRs with CI, conflicts and edited files, work in progress, open lessons")
     p.add_argument("--project")
