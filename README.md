@@ -9,7 +9,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `skills/<name>/` | Skills shared by Claude Code and Codex | Linked into `~/.claude/skills/`. Codex reads `~/.agents/skills/` directly |
 | `claude/workflow.md` | Dev workflow: language, roles, Size and Risk rating, review gates, model policy and escalation | Imported by `~/.claude/CLAUDE.md`, so every Claude Code session loads it |
 | `claude/workflow/` | The parts of the workflow only some sessions need: `batch-mode.md`, `ci.md`, `threads.md` | Read in place from `~/.agents/claude/workflow/` when `workflow.md` says so |
-| `claude/agents/` | Subagents `po-reviewer` and `code-reviewer` (Sonnet) | Linked into `~/.claude/agents/` |
+| `claude/agents/` | Sonnet reviewers and the read-only Haiku Explore subagent | Linked into `~/.claude/agents/` |
 | `claude/hooks/bash-policy.py` | The PreToolUse hook on Bash, Monitor and the connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts): denies, asks or allows by rule, including PR merges (only a batch-mode coordinator, "Batch mode" in `workflow.md`). `bash-policy.py --test` runs its self-test | Linked into `~/.claude/hooks/`; `~/.claude/settings.json` runs it |
 | `docs/SECURITY.md` | What the guards protect, the realistic threats, what is not defended, and which guard covers what | Read in place |
 | `claude/frameworks/` | Project-management frameworks a project opts into with `**Framework:**`: `epics.md` (and `epics-migration.md`, the migration contract) and `phases.md`; `none` has no file ("Framework" in `workflow.md`) | Read in place from `~/.agents/claude/frameworks/` |
@@ -17,7 +17,7 @@ Filipe's agent setup: shared skills, Claude Code subagents, and the dev workflow
 | `claude/templates/epics/` | Epics framework templates: `ROADMAP.md`, `PROJECT_STATUS.md`, epic doc, epic and issue bodies, PR lines, milestone-close checklist, migration proposal | Copied by hand into a project |
 | `claude/templates/pr-text.yml` | The PR-text check of the epics framework: a PR names its issue and its epic ("PRs and links" in `claude/frameworks/epics.md`); reads the prefix from `AGENTS.md` | Copied unchanged to `.github/workflows/pr-text.yml` |
 | `claude/templates/ci-docs-skip.yml` | The `changes` job that lets a PR workflow skip its heavy jobs on docs-only PRs, the job shape that keeps billed minutes down, and the `ci` aggregate required check (`claude/workflow/ci.md`) | Copied by hand into a project's PR workflow |
-| `claude/settings.fragment.json` | Default model and effort (Opus at medium), Opus as the fallback model, and the `permissions.ask` rule for the GitHub token | Merged into `~/.claude/settings.json` |
+| `claude/settings.fragment.json` | Default model and effort (Sonnet at medium) and the `permissions.ask` rule for the GitHub token | Merged into `~/.claude/settings.json` |
 | `tools/skill-export/` | `export_claude_ai.py`, which builds the claude.ai copy of a skill ("Skills in the Claude app") | Run by hand, not linked |
 | `tools/repo-starter/` | `repo_starter.py`, which creates a new project repo with this workflow in place ([its README](tools/repo-starter/README.md)) | Run by hand, not linked |
 | `tools/change-ledger/` | `change-ledger`, the local database of changes per project: command, HTML report template, tests | Linked as `~/.local/bin/change-ledger` |
@@ -162,12 +162,18 @@ Each project declares its workflow in the "Agent workflow" section of its `AGENT
 
 | Profile | Projects | What runs |
 | --- | --- | --- |
-| reviewed | open-data-platform, aconta, pedsletter, plantao, agent-config | Opus dev; `code-reviewer` before each code PR; `po-reviewer` on every issue rated above Sm + Lo |
-| solo | dra-victoria-laufer, dra-victoria-laufer-assets, filipeoliveira-hub, filipeoliveira-hub-assets | Opus for everything, no reviewers |
+| reviewed | open-data-platform, aconta, pedsletter, plantao, agent-config | Sonnet for routine work and Opus for Hi or Lg. `code-reviewer` before each code PR and `po-reviewer` above Sm + Lo. |
+| solo | dra-victoria-laufer, dra-victoria-laufer-assets, filipeoliveira-hub, filipeoliveira-hub-assets | Same model routing, no reviewers |
 
 Create a new project with `tools/repo-starter/`. A repo made any other way needs GitHub's "Automatically delete head branches" on, so merged branches go away without anyone deleting them: `gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`.
 
 Extra reviewers are subagent files in the project's own `.claude/agents/`; the trigger decides when one runs, not the rating. Every project uses the global `code-reviewer`; a project's own must-check items go in `.claude/review-checklist.md`, which `code-reviewer` reports on item by item (aconta keeps its hard-rule checklist there).
+
+## Claude Max and ChatGPT Plus
+
+Use Claude for the main coding thread and Codex for assigned independent work or a Claude quota handoff in a project approved for OpenAI. See the [model policy](claude/workflow.md#model-policy) and [T3 handoff](claude/workflow/threads.md#continue-in-codex-after-a-claude-usage-limit) for model tiers and review gates. Use ChatGPT Images for image assets.
+
+For an existing Claude setup, run the installer after updating the live checkout to link Explore and add the Sonnet effort entry. Choose Sonnet 5.6 medium as the Claude Code and T3 default and remove the legacy `fallbackModel: ["claude-opus-5-6"]` entry from the user settings if present. The installer adds missing settings and leaves existing values in place.
 
 ## Two homes on Windows
 
