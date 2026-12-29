@@ -9,6 +9,12 @@ One issue or phase per thread, from plan to an open PR. The acceptance text is t
 
 **Batch mode.** When the project's "Agent workflow" block has a `Batch mode` line, read `~/.agents/claude/workflow/batch-mode.md` and the project's batch-mode file before you plan. They change who approves the plan, the review rounds and the handoff; where they and this file differ, they win. In a level 3 project, send every plan above Sm + Lo to the coordinator, end the turn and wait for its go-ahead before touching code.
 
+## Codex sessions
+
+When Filipe authorizes Codex work under the workflow's model policy, use the same project approval and review gates. Use Sonnet via the T3 cross-provider delegate while available. During a confirmed Claude limit follow [Codex quota reviews](../../claude/workflow/threads.md#codex-quota-reviews) in both batch and non-batch mode. In standalone Codex, stop at any required review that you cannot run. Follow the non-Claude worktree instructions in step 2.
+
+Record the provider and model at start. On a quota handoff or other authorized change of model, effort or provider, run `change-ledger model-use --provider <provider> --model <model> --effort <effort>` from the existing worktree. Keep model history in the local ledger.
+
 ## The PR text file
 
 `change-ledger start` creates it and prints its path; `finish` reads it. Under its "Questions and decisions" heading, add one line when one of these happens, inside a tool call you are making anyway. `finish` parses the wording:

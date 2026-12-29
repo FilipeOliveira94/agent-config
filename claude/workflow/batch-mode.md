@@ -39,12 +39,10 @@ Batch mode ends when a merged PR removes the line and the project's main checkou
 
 ## Claude quota fallback
 
-Formal reviewer substitution applies only in batch-mode projects with OpenAI project access approved on the default branch.
+Use [Codex quota reviews](threads.md#codex-quota-reviews) for every required review. In batch mode keep the OpenAI approval line on the default branch and the separate coordinator designation. A reviewer or issue worker never inherits either coordinator or merge authority.
 
-- Use a provider-reported subscription usage limit as the trigger. Keep project OpenAI authorization, the existing worktree and the approved scope. Use fresh provider context for any continuing issue thread.
+- Use the confirmed usage limit defined in the review rule above. Keep project OpenAI authorization, the existing worktree and the approved scope. Use fresh provider context for any continuing issue thread.
 - Dispatch routine implementation to GPT-6.2 Sol at medium effort and Hi or Lg implementation to GPT-6.3 Astra at high effort, unless a project exception sets a different permitted route.
-- When a required Sonnet reviewer is blocked by that limit, start a fresh Codex reviewer with its own context and read-only repository permissions. Stop if the runtime cannot enforce those permissions. Give it the same reviewer instructions, acceptance criteria, base and exact head, and keep the same verdicts and stop rules. Use Sol medium for plan and routine reviews. Use Astra high for Hi or Lg code review and the Level 3 independent check. The worker cannot satisfy its own review gate. If a project's extra reviewer has provider-specific tools or restrictions with no approved Codex equivalent, stop at that gate.
-- Codex review verdicts satisfy their corresponding gates during the quota limit. Use Sonnet again for new reviews when it is available. Keep project-specific review and approval requirements, and route owner-reserved decisions to Filipe.
 
 ## Codex merge gate
 

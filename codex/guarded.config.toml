@@ -1,0 +1,24 @@
+# Opt-in Codex CLI profile. Keep unrelated user settings in config.toml.
+default_permissions = "guarded"
+approval_policy = "on-request"
+
+[permissions.guarded.filesystem]
+":root" = "read"
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.gnupg" = "deny"
+"~/.config/gh" = "deny"
+"~/.git-credentials" = "deny"
+"~/.claude/.credentials.json" = "deny"
+"~/.codex/auth.json" = "deny"
+"~/.t3/userdata/secrets" = "deny"
+"~/.t3/service.env" = "deny"
+
+[permissions.guarded.filesystem.":workspace_roots"]
+"." = "write"
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.env" = "deny"
+
+[permissions.guarded.network]
+enabled = false

@@ -37,8 +37,16 @@ Use this path after a confirmed Claude subscription usage limit. The handoff nee
 
 ## Codex rules
 
-- Have Codex confirm the worktree and branch and read the canonical workflow and project `AGENTS.md`. Claude's shell hook does not run in Codex. The handoff carries the workflow's approval and review gates, with no authority to merge, push main, delete branches, deploy, or assume a coordinator designation from a quota handoff. Filipe may designate a separate Codex coordinator under Batch mode.
-- Use [the batch-mode quota fallback](batch-mode.md#claude-quota-fallback) for formal reviewer substitution only in OpenAI-approved batch-mode projects. If a required gate still cannot be satisfied, report it and wait before pushing the branch or opening or updating the PR. Outside that fallback, a Codex review may help find issues ahead of the required review. Keep credentials and personal or production records out of the prompt and use synthetic fixtures.
+- Have Codex confirm the worktree and branch and read the canonical workflow and project `AGENTS.md`. Check the [Codex protection setup](../../codex/README.md) separately. Claude's hook registration does not carry over. The handoff carries the workflow's approval and review gates, with no authority to merge, push main, delete branches, deploy, or assume a coordinator designation from a quota handoff. Filipe may designate a separate Codex coordinator under Batch mode.
+- Follow [Codex quota reviews](#codex-quota-reviews) for formal reviews. If a required gate still cannot be satisfied, report it and wait before pushing the branch or opening or updating the PR. Outside that fallback, a Codex review may help find issues ahead of the required review. Keep credentials and personal or production records out of the prompt and use synthetic fixtures.
+
+## Codex quota reviews
+
+During a confirmed Claude subscription limit, Codex can complete the agent's work in OpenAI-approved projects in both batch and non-batch mode, including formal reviews, fixes, rechecks and PR delivery. Filipe's report of the limit or the provider's usage-limit response confirms it. Do not request approval for each switch. Keep the existing scope, ratings, review counts, stop rules and project restrictions. Return to Sonnet for new reviews when available.
+
+- Start each reviewer in a fresh, independent context with enforced read-only repository access. In T3 use a new Codex review delegate in plan mode with approval-required permissions. Verify the actual read-only runtime. To limit approval prompts, supply the relevant files, complete diff, test results and role instructions together. Prefer a single read of that packet over repeated shell calls. Keep runtime protections in place. Stop at the gate if read-only access cannot be enforced, a required tool has no approved equivalent or the reviewer cannot complete the checks. The developer cannot review their own work.
+- Give the reviewer the named role's instructions, acceptance, base and exact revision, including any staged or untracked changes. Require the same verdicts and recheck any subsequent fixes. Use Sol medium for plans and routine reviews, Astra high for Hi or Lg code reviews and Level 3 independent checks. For the independent check, send only the branch and issue acceptance as specified in [Level 3](batch-mode.md#level-3).
+- Owner-reserved decisions stay with Filipe. Outside batch mode, stop for his required plan approvals and leave merges to him. In batch mode keep the separate coordinator designation, risk limits and verified merge gate. A quota handoff never authorizes direct merges.
 
 ## A new model version
 
