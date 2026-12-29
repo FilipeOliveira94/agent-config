@@ -150,6 +150,10 @@ The data lives in `~/.local/share/change-ledger/ledger.db` (set `CHANGE_LEDGER_D
 - **Tests:** `python3 -m unittest discover -s tools/change-ledger` and `python3 -m unittest discover -s tools/templates` (the PR-text check's script).
 - **Remove:** delete `~/.local/bin/change-ledger` and the `change-ledger` data folder.
 
+Ledger `sync` imports available model metadata for T3 turns, native subagents, standalone Codex sessions, and Claude transcript sessions. It keeps model identifiers, provider, session identifiers, timestamps, and any requested effort that is available. Import runs with the local usage sync, so `--no-tokens` skips it. It keeps records after the source session disappears and never stores titles or message text. Codex session metadata describes the configured model. T3 usage can identify multiple models for one turn.
+
+Use `change-ledger thread-models` to see recent usage, including sessions without a tracked change, and `change-ledger stats` for outcomes linked to a change, including native reviewer and subagent models with a known change link. A reviewer running in a separate T3 thread can appear only in the session list when that thread has no change link. Standalone Codex sessions without a known change link appear only in the session list. `change-ledger model-use --provider openai --model gpt-6.2-sol --effort medium` records a handoff when needed and keeps the original start model.
+
 ## Code index and context tools
 
 Neither tool below is installed. Agents search code with Grep, Read and the Explore subagent ("Code search" in `claude/workflow.md`).

@@ -351,10 +351,11 @@ class FlowBase(unittest.TestCase):
         self.env = {k: os.environ.get(k) for k in ("CHANGE_LEDGER_DB", "CHANGE_LEDGER_ROOTS", "CHANGE_LEDGER_OWNERS",
                                                    "T3CODE_THREAD_ID", "CLAUDE_EFFORT", "ANTHROPIC_MODEL",
                                                    "CHANGE_LEDGER_TRANSCRIPTS", "CHANGE_LEDGER_T3",
-                                                   "CLAUDE_CODE_SESSION_ID")}
+                                                   "CLAUDE_CODE_SESSION_ID", "CHANGE_LEDGER_CODEX")}
         os.environ.update({"CHANGE_LEDGER_DB": str(root / "ledger.db"), "CHANGE_LEDGER_ROOTS": str(root),
                            "CHANGE_LEDGER_OWNERS": "acme", "T3CODE_THREAD_ID": "thread-1", "CLAUDE_EFFORT": "medium",
-                           "CHANGE_LEDGER_TRANSCRIPTS": str(root / "transcripts"), "CHANGE_LEDGER_T3": str(root / "t3")})
+                           "CHANGE_LEDGER_TRANSCRIPTS": str(root / "transcripts"), "CHANGE_LEDGER_T3": str(root / "t3"),
+                           "CHANGE_LEDGER_CODEX": str(root / "codex-fixtures")})
         os.environ.pop("ANTHROPIC_MODEL", None)
         os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
         self.cwd = os.getcwd()
@@ -469,7 +470,7 @@ class Flow(FlowBase):
                           r["review_blocks"]), (1, 1, 1, 0, 2, 1))
         self.assertEqual((r["risk"], r["size"], r["rating_from"]), ("Med/Hi", "Md/Md", "ledger"))
         self.assertAlmostEqual(r["hours_to_merge"], 1.5, delta=0.05)
-        self.assertEqual(self.kinds(), ["start", "rated", "pr_opened", "ci", "conflict", "plan", "approved", "ask",
+        self.assertEqual(self.kinds(), ["start", "model_use", "rated", "pr_opened", "ci", "conflict", "plan", "approved", "ask",
                                         "review", "review", "feedback", "merged", "ci"])
 
         stats = self.run_cli("stats")
@@ -1023,6 +1024,93 @@ class Flow(FlowBase):
         self.assertIn("Dev: m-1 · effort medium · rating -/-", out)
         self.assertNotIn("WARNING", out)
 
+    def test_model_registry_migrates_from_v3_without_replacing_existing_changes(self):
+        self.run_cli("start", "--title", "Existing work", "--no-sync")
+        with closing(cl.connect()) as con:
+            con.executescript("DROP TABLE thread_models; PRAGMA user_version = 3;")
+            cl._CONNECTIONS.remove(con)
+        self.assertEqual(self.row()["title"], "Existing work")
+        self.assertEqual(self.query("SELECT * FROM thread_models"), [])
+        self.assertIn("thread_models_session", [r["name"] for r in self.query("PRAGMA index_list(thread_models)")])
+
+    def test_sync_imports_thread_and_subagent_model_metadata_idempotently(self):
+        base = Path(self.tmp.name)
+        t3 = base / "t3" / "userdata" / "statev2.sqlite"
+        t3.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(t3)) as source:
+            source.executescript("""
+                CREATE TABLE orchestration_v2_projection_provider_turns
+                    (provider_turn_id, thread_id, provider_thread_id, run_attempt_id, started_at, payload_json);
+                CREATE TABLE orchestration_v2_projection_provider_threads
+                    (provider_thread_id, provider_session_id, provider_instance_id, payload_json, driver, provider);
+                CREATE TABLE orchestration_v2_projection_run_attempts (attempt_id, run_id);
+                CREATE TABLE orchestration_v2_projection_runs (run_id, payload_json);
+                CREATE TABLE orchestration_v2_projection_subagents
+                    (subagent_id, thread_id, provider_instance_id, origin, started_at, payload_json, driver, provider);
+                INSERT INTO orchestration_v2_projection_provider_threads VALUES
+                    ('p', 'opaque-p', 'custom-claude', '{"nativeThreadRef":{"nativeId":"claude-session"}}', 'claudeAgent', NULL),
+                    ('q', 'opaque-q', 'custom-codex', '{"nativeThreadRef":{"nativeId":"codex-session"}}', 'codex', NULL);
+                INSERT INTO orchestration_v2_projection_provider_turns VALUES
+                    ('t1','thread-1','p','a','2026-01-01','{"turnTokenUsage":{"models":["claude-sonnet","claude-opus"]}}'),
+                    ('t2','thread-1','q','b','2026-01-02','{"model":"gpt-codex"}'),
+                    ('ignored','thread-2','q',NULL,'2026-01-03','{}');
+                INSERT INTO orchestration_v2_projection_run_attempts VALUES ('a','r'), ('b','r2');
+                INSERT INTO orchestration_v2_projection_runs VALUES
+                    ('r','{"modelSelection":{"options":[{"id":"effort","value":"high"}]}}'),
+                    ('r2','{"modelSelection":{"options":[{"id":"reasoningEffort","value":"medium"}]}}');
+                INSERT INTO orchestration_v2_projection_subagents VALUES
+                    ('s','thread-1','claudeAgent','provider_native','2026-01-01','{"model":"claude-haiku","prompt":"private"}', 'claudeAgent', NULL),
+                    ('duplicate','thread-1','claudeAgent','app_owned','2026-01-01','{"model":"duplicate"}', NULL, 'claudeAgent');
+            """)
+        codex = base / "codex" / "sessions"
+        codex.mkdir(parents=True)
+        fixture = [
+            {"type": "session_meta", "payload": {"id": "local", "model_provider": "openai"}},
+            {"type": "turn_context", "payload": {"turn_id": "local-turn", "model": "gpt-local", "effort": "medium"}},
+        ]
+        overlap = [
+            {"type": "session_meta", "payload": {"id": "codex-session", "model_provider": "openai"}},
+            {"type": "turn_context", "payload": {"turn_id": "overlap", "model": "gpt-codex"}},
+        ]
+        (codex / "overlap.jsonl").write_text("\n".join(map(json.dumps, overlap)))
+        (codex / "rollout.jsonl").write_text("\n".join(map(json.dumps, fixture)))
+        self.run_cli("start", "--title", "Provider history", "--no-sync")
+        with mock.patch.dict(os.environ, {"CHANGE_LEDGER_CODEX": str(codex.parent)}):
+            self.run_cli("sync", "--no-roadmaps")
+            self.run_cli("sync", "--no-roadmaps")
+        with closing(cl.connect()) as con:
+            con.executemany("INSERT INTO token_usage(session_id, change_id, models) VALUES (?, 1, ?)", [
+                ("claude-session", '["claude-sonnet"]'),
+                ("branch-only", '["claude-branch"]'),
+            ])
+            con.commit()
+            rows = sorted((row["model"], row["requested_effort"]) for row in cl.thread_model_rows(con))
+            cl._CONNECTIONS.remove(con)
+        self.assertEqual(rows, [("claude-branch", None), ("claude-haiku", None), ("claude-opus", None),
+                                ("claude-sonnet", None), ("gpt-codex", "medium"), ("gpt-local", "medium")])
+        self.assertIn("anthropic | claude-branch", self.run_cli("stats"))
+        self.assertIn("gpt-local", self.run_cli("thread-models"))
+        self.assertIn("openai | gpt-codex", self.run_cli("stats"))
+        self.assertNotIn("openai | gpt-local", self.run_cli("stats"))
+
+    def test_model_history_keeps_the_start_and_reports_a_handoff(self):
+        self.run_cli("start", "--title", "Work", "--model", "claude-sonnet-5-6")
+        model_use = ("model-use", "--model", "gpt-6.2-sol", "--effort", "medium")
+        self.run_cli(*model_use)
+        self.run_cli(*model_use)
+        self.run_cli("model-use", "--provider", "codex", "--model", "gpt-6.2-sol")
+        self.assertEqual(self.row()["model"], "claude-sonnet-5-6")
+        self.assertEqual(self.query(
+            "SELECT actor, verdict, reason FROM events WHERE kind = 'model_use' ORDER BY id"
+        ), [
+            {"actor": "anthropic", "verdict": "claude-sonnet-5-6", "reason": "medium"},
+            {"actor": "openai", "verdict": "gpt-6.2-sol", "reason": "medium"},
+        ])
+        self.assertIn("gpt-6.2-sol", self.run_cli("show", "1"))
+        stats = self.run_cli("stats")
+        self.assertIn("anthropic | claude-sonnet-5-6", stats)
+        self.assertIn("openai | gpt-6.2-sol", stats)
+
     def test_start_warns_only_on_the_current_sessions_effort(self):
         self.run_cli("start", "--issue", "P1-04", "--title", "Reset", "--risk", "Hi", "--size", "Sm")
         os.environ.pop("CLAUDE_EFFORT")
@@ -1232,7 +1320,7 @@ class Flow(FlowBase):
                               "PRAGMA user_version = 2;")
         with closing(cl.connect(path)) as con:
             cl._CONNECTIONS.remove(con)
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], cl.SCHEMA_VERSION)
             self.assertIn("sessions", [c[1] for c in con.execute("PRAGMA table_info(changes)")])
             self.assertIn("tokens", [c[1] for c in con.execute("PRAGMA table_info(v_changes)")])
             con.execute("SELECT * FROM token_sessions, token_usage").fetchall()
