@@ -4,6 +4,14 @@
     "claude-sonnet-5-6": { "effortLevel": "medium" }
   },
   "permissions": {
-    "ask": ["Bash(gh auth token*)"]
+    "ask": [
+      "Bash(gh auth token*)",
+      "Bash(gh auth *token*)",
+      "Bash(gh auth status *-t*)",
+      "Bash(gh config get*token*)",
+      "Bash(gh auth status -*t*)",
+      "Bash(gh auth git-credential*)",
+      "Bash(git credential*)"
+    ]
   }
 }
