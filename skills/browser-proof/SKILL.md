@@ -12,7 +12,7 @@ A green test suite says the code does what the tests ask. It does not say the pa
 Screenshots and page snapshots are large, and every later call in a thread re-reads them. So the browser work runs in a subagent and the dev's thread gets back text only.
 
 - **The dev** writes the statements (step 1), starts the project's server from its own checkout (a server started inside the subagent dies with it) and records the commit, the branch and the URL.
-- **The dev then starts one foreground `general-purpose` subagent** (`Agent`, `run_in_background: false`) with a brief: "Run steps 2 to 5 of the `browser-proof` skill and return what its step 0 asks for", plus the statements, the URL and port, the commit, the checkout path, the evidence folder, the viewports and locales, and the fixture account. The subagent edits nothing in the repository.
+- **The dev then starts one subagent** (Claude Code's foreground `general-purpose` agent, or a Codex/T3 delegate that can reach the preview) with a brief: "Run steps 2 to 5 of the `browser-proof` skill and return what its step 0 asks for", plus the statements, the URL and port, the commit, the checkout path, the evidence folder, the viewports and locales, and the fixture account. The subagent edits nothing in the repository.
 - **The subagent returns text only:**
   - the statement table, with `passed`, `failed` or `untested` for every statement in the brief; a statement it could not run is `untested` with the reason, never left out;
   - the absolute path of each screenshot and of `assertions.md`;
@@ -44,7 +44,7 @@ Parallel threads and worktrees share this machine, so the server on a port may b
 
 Use the first one available:
 
-1. In a T3 thread, the T3 preview tools (load them with ToolSearch): `preview_open`, `preview_act`, `preview_snapshot`, `preview_resize`, and a screenshot of each state.
+1. When browser work is authorized in T3, discover the preview tools and check `preview_status` first: `preview_open`, `preview_act`, `preview_snapshot`, `preview_resize`, and a screenshot of each state.
 2. The project's own browser tooling, when it has some (a Playwright config, a puppeteer or axe script). Use it the way the project does.
 3. The `playwright` CLI installed for the user (`~/.local/bin/playwright`), with a throwaway script kept outside the repo.
 

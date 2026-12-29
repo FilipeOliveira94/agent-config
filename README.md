@@ -70,6 +70,10 @@ Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/m
 
 The merge rule is a guard rail against mistakes, not a security boundary. It cannot see a PR's risk: which PRs may merge (Lo and Med, or Hi in a level 3 project) is the coordinator's rule, and a Hi PR merged by mistake is not blocked. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), a main-session thread that `cd`s into the batch-mode main checkout (the hook checks where the command runs, not which thread runs it), or an agent that clones a batch-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook. These gaps are not accepted. A separate GitHub account for agents could close them, and Filipe has not decided on it (#58; "Not stopped yet, planned" in `docs/SECURITY.md`).
 
+## Codex protection
+
+[Set up the guarded profile and approval hook](codex/README.md) separately in each runtime. The Claude installer leaves Codex permissions and hook trust unchanged. Both providers share the skills below.
+
 ## Skills
 
 | Skill | Use |
