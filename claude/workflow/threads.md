@@ -38,7 +38,7 @@ Use this path after a confirmed Claude subscription usage limit. The handoff nee
 ## Codex rules
 
 - Have Codex confirm the worktree and branch and read the canonical workflow and project `AGENTS.md`. Claude's shell hook does not run in Codex. The handoff carries the workflow's approval and review gates, with no authority to merge, push main, delete branches, deploy, or assume a coordinator designation from a quota handoff. Filipe may designate a separate Codex coordinator under Batch mode.
-- If a required reviewer is unavailable, report the blocked gate and wait before pushing the branch or opening or updating the PR. A Codex review may help find issues ahead of the required review. Keep credentials and personal or production records out of the prompt and use synthetic fixtures.
+- Use [the batch-mode quota fallback](batch-mode.md#claude-quota-fallback) for formal reviewer substitution only in OpenAI-approved batch-mode projects. If a required gate still cannot be satisfied, report it and wait before pushing the branch or opening or updating the PR. Outside that fallback, a Codex review may help find issues ahead of the required review. Keep credentials and personal or production records out of the prompt and use synthetic fixtures.
 
 ## A new model version
 

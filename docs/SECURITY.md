@@ -67,3 +67,9 @@ Filipe accepted the republished page and the compromised dependency on 2026-12-2
 - Do not invent a stronger attacker than the ones above to justify a guard, a refusal or extra work.
 - Do not weaken a guard because "nobody would do that": check it against threats 1 to 4.
 - A new way to reach other people, delete data or read secrets needs a guard. Only Filipe can accept it as not defended; until he does, it goes under "Not stopped yet". A PR that changes either is Hi risk.
+
+## Batch merge broker (disabled)
+
+The [broker](../tools/merge-guard/README.md) is outside the shell hooks. The installer does not start it. Only the isolated broker may hold the agent-side merge credential. The host must isolate one coordinator from all workers, reviewers, subagents and shared T3 sessions. Verify that neither the shell nor T3 can merge directly. A shared UID, editable service files or an agent-written review record invalidate the guard.
+
+The trusted runtime must attest the checkout, current designation, project rules, approvals and independent review results. That integration is outstanding. GitHub enforces strict up-to-date checks on the broker too. The API pins the head but cannot atomically pin the base, PR text, designation or review record. Serialize handovers with outstanding requests, freeze policy changes during a merge and invalidate evidence when any input changes. GitHub checks are the final enforcement point for concurrent pushes. A timeout can leave the outcome unknown. Read the PR before any retry. Filipe must verify and enable each project separately.
