@@ -143,9 +143,10 @@ A project is in batch mode while its block, on `origin/main` (or `origin/master`
 
 - The project's file or block may change the batch-mode defaults, but may only narrow the merge rules. Only "Level 3" widens them.
 - The coordinator approves plans and merges PRs of Lo and Med risk. Hi plans and Hi merges are Filipe's. A batch takes the highest risk of its issues.
+- Filipe may designate a Codex thread as coordinator in a direct message in that thread when the project already has batch mode and its `AGENTS.md` on `origin/main` (or `origin/master`) includes `- **OpenAI project access:** approved`. The designation covers planning, dispatch, progress and checks. A Codex coordinator does not approve plans or merge PRs at any risk or level, including Level 3. Route decisions reserved to Filipe directly to him. For other approvals or merges, hand the role to an authorized Claude coordinator before proceeding, or ask Filipe when no Claude coordinator is available. There is one coordinator at a time. The merging Claude coordinator runs the pre-merge gates itself, including the Level 3 checks. Only a PR Filipe merges can grant Codex merge authority. The checkout rules below apply to both providers.
 - The coordinator works in the main checkout on `main`, where it reads, fetches and merges. It never edits files, commits, switches that checkout's branch or does issue work.
 - It merges only when "Merge handoff" holds and a stacked PR's base is `main`, with `gh pr merge <n> --merge` typed alone. The hook allows that only from a main checkout on `main` whose `AGENTS.md` on `origin/main` has the line; it denies every other form, `gh api`, worktrees and subagents. It cannot see a PR's risk or level: those limits are the coordinator's to keep.
-- A PR that adds, changes or removes the batch-mode line, the `Plan stops` line or the batch-mode file is Hi, is not a docs-only change, and only Filipe merges it, in every project and at level 3 too.
+- A PR that adds, changes or removes the batch-mode line, the `Plan stops` line, the `OpenAI project access` line or the batch-mode file is Hi, is not a docs-only change, and only Filipe merges it, in every project and at level 3 too.
 
 ### Level 3
 

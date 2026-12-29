@@ -4,6 +4,9 @@ Read this in a project whose "Agent workflow" block has a `- **Batch mode …**`
 
 ## The coordinator
 
+A designated Codex coordinator with project approval for OpenAI can plan, dispatch and monitor a batch under the same workflow. Run the named Sonnet and extra reviewers required by the project. Stop at a gate if its reviewer is unavailable. Route approvals and merges under the Codex coordinator rule in the workflow. The Codex merge restriction at this stage is a workflow rule, since live guard enforcement for Codex remains unverified.
+
+
 - One thread, in the project's main checkout. It groups the open work into batches and runs 3 or 4 issue threads at once.
 - It reads only the one-line handoff of each PR, and at level 3 also the `## Hi evidence` section of a Hi PR.
 - The cost target is about 15M tokens per PR. Every 5 merges it runs `change-ledger stats --since <batch-mode start date>` and flags to Filipe each PR over 20M.
