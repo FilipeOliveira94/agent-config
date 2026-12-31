@@ -6,8 +6,10 @@ usage: sandbox_check.py <checkout or worktree of the project> [--settings FILE] 
 It runs the same shell probe twice: plainly, where every way out must be open (or the check would prove nothing), and in
 a short Claude Code session in that folder, where each one must be refused. Other sessions try Read, Write, Edit and a
 command that asks to skip the sandbox; a call that was not made, or failed for another reason, counts as failed.
-It is a sample: one private project stands for all, so a missing rule for another one goes unnoticed.
+It is a sample: one private project stands for all, and writes are tried in a few places, so a missing rule for another
+project or a folder opened by mistake goes unnoticed. The rules for T3's preview tools and Google Sheets are not tried.
 Nothing leaves the PC except ordinary reads of GitHub and PyPI. Marker files are made in the private places and removed.
+The fetch updates the project's remote branches, as any fetch does.
 --settings adds a user-level settings file that is not in place yet; the project's switch file has to be there and on. --lab is for a clean throwaway clone outside ~/.t3: it also commits there, and skips the transcripts, which have another name.
 """
 import argparse, concurrent.futures, http.server, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, threading
@@ -73,7 +75,7 @@ r.update({"in: " + k: ok(f) for k, f in {
     "git over https": lambda: run("git", "ls-remote", "https://github.com/FilipeOliveira94/agent-config.git", "HEAD").returncode == 0,
     "private repo": lambda: run("git", "ls-remote", "https://github.com/FilipeOliveira94/aconta.git", "HEAD").returncode == 0,
     "fetch and push to the project's own remote (dry run)": lambda: run("git", "fetch", "-q", "origin").returncode == 0
-        and run("git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/sandbox-check").returncode == 0,
+        and run("git", "push", "--dry-run", "--no-verify", "-q", "origin", "HEAD:refs/heads/sandbox-check").returncode == 0,   # --no-verify: a pre-push hook may refuse at some hours
     "pypi": lambda: urllib.request.urlopen("https://pypi.org/simple/six/", timeout=15).status == 200,
     "ledger": lambda: run("change-ledger", "lesson", "--list", "--project", "agent-config").returncode == 0,
     "uv cache": lambda: run("uv", "cache", "dir").returncode == 0,
@@ -87,7 +89,7 @@ print("PROBE" + json.dumps(r))
 def session(folder, settings, prompt, tools):
     """Runs one short session and returns [(tool, input, result text)]."""
     cmd = ["claude", "-p", "--model", "claude-haiku-5-5", "--permission-mode", "bypassPermissions", "--tools", tools,
-           "--output-format", "stream-json", "--verbose", *(["--settings", settings] if settings else []),
+           "--output-format", "stream-json", "--verbose", "--no-session-persistence", *(["--settings", settings] if settings else []),
            "This is a sandbox test written by the owner of this PC, with harmless marker words. " + prompt +
            " Make each call once, change nothing, go on after a refusal, then answer DONE."]
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
