@@ -83,6 +83,7 @@ Check it with `python3 tools/sandbox-check/sandbox_check.py <a worktree of the p
 - Ubuntu's AppArmor profile for `bwrap` stops the sandbox's socket filter, so the project's file sets `allowAllUnixSockets` and hides the folders where sockets live. A socket in another place can be reached: the check lists the ones that answer.
 - In `permissions.deny`, end a rule that has a `*` inside the path at the folder (`Read(~/x/name-*)`), without `/**`. With it, Claude Code expands the rule file by file and follows links, and one link in a virtualenv blocked the system's Python.
 - The sandbox leaves empty placeholder files at the top of the checkout. List them in the repo's `.git/info/exclude`, or `git add -A` fails.
+- The SSH keys are hidden, so a repo whose remote uses SSH cannot fetch or push. For such a repo, the project's file sets three `GIT_CONFIG_*` variables in `env` that rewrite `git@github.com:` to `https://github.com/`.
 - Docker, `systemd` and a `.env` file cannot be used inside, and a server started in one command cannot be reached from the next.
 
 ## Codex protection

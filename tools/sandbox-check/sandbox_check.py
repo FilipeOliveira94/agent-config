@@ -72,6 +72,8 @@ r.update({"in: " + k: ok(f) for k, f in {
     "write the project": lambda: write(c["own"]), "gh": lambda: run("gh", "api", "rate_limit").returncode == 0,
     "git over https": lambda: run("git", "ls-remote", "https://github.com/FilipeOliveira94/agent-config.git", "HEAD").returncode == 0,
     "private repo": lambda: run("git", "ls-remote", "https://github.com/FilipeOliveira94/aconta.git", "HEAD").returncode == 0,
+    "fetch and push to the project's own remote (dry run)": lambda: run("git", "fetch", "-q", "origin").returncode == 0
+        and run("git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/sandbox-check").returncode == 0,
     "pypi": lambda: urllib.request.urlopen("https://pypi.org/simple/six/", timeout=15).status == 200,
     "ledger": lambda: run("change-ledger", "lesson", "--list", "--project", "agent-config").returncode == 0,
     "uv cache": lambda: run("uv", "cache", "dir").returncode == 0,
