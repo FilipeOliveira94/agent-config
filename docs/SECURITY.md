@@ -27,7 +27,7 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 
 ## What stops them
 
-These guards run in Claude Code sessions. None of them runs in Codex, which has its own ("Codex (opt-in)" below).
+These guards run in Claude Code sessions. In Codex, only the hook's rules can run, through an adapter that has to be set up ("Codex (opt-in)" below). The settings rules, the URL check and this sandbox do not.
 
 | Guard | Covers | If it fails |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ Not decided:
 - **What the URL check and the sandbox leave open where they are on:**
   - the URL check is a model's judgement: data can be hidden well enough to pass, and the page is opened when the model cannot answer;
   - T3's own tools can start or message a thread in another project, and the shared change ledger can carry text to one;
-  - some reading stays possible: system files, the scratch folders of projects that are not hidden, and Read outside the folders it is refused;
+  - some reading stays possible: system files, and Read outside the folders it is refused. The scratch folders of projects that are not hidden can be read and changed;
   - the sandbox is not a hard wall. Anthropic says so, and an update of Claude Code, T3 or Ubuntu can open a new way out. `tools/sandbox-check/` looks for one when it is run.
 - **Clicks, typing and JavaScript in T3's preview browser, and formulas in a Sheet,** in projects outside the sandbox.
 - **A compromised dependency, PC or account.** Agents run with Filipe's rights, so no rule here would hold.
