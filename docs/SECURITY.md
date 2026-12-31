@@ -52,15 +52,11 @@ The URL check and the sandbox above are the defence on trial for the next three.
 - **Data carried out in the URL of a GET request,** by `curl` or WebFetch, in every project but badgefier. This is one way the gap above could be used. Reading the web has to keep working, so the defence cannot be a ban on GET requests.
 - **An upload to a host the sandbox allows.** Some listed hosts accept uploads, GitHub above all, and the sandboxed shell can read the GitHub token. A separate account for agents (#58) would limit it.
 
-Not decided:
-
-- **Codex's sign-in file read by a script, a program or a search of its whole folder.** The settings rule stops only the Read tool and the common file commands that name the file.
-
 ## What is deliberately not defended
 
 - **An agent or a person set on getting around the rules.** The hook reads command text, so text that is hidden or encoded gets past it. It is a guard rail, not a sandbox. This does not accept anything under "Not stopped yet".
 - **Edits to a Doc or Sheet that is already shared.** Others see them at once, and the tool's input does not say it is shared. The same goes for a page republished in the thread that made it, if it was shared in between.
-- **The GitHub token or T3's own keys read by a script or a program.** The settings rules stop the common file commands, not a program that opens the file.
+- **The GitHub token, T3's own keys or Codex's sign-in file read by a script or a program,** or, for Codex's file, by a search of its whole folder. The settings rules stop the common file commands that name the file, not a program that opens it.
 - **A rarer spelling of a command that prints the GitHub token.** The settings rules ask for the known commands in their usual forms.
 - **Commands the hook misreads,** because it matches text and does not parse the shell. What is accepted is the risk to secrets and of a destructive command, such as a volume delete. The usual forms of the destructive commands the hook looks for still ask, such as `git reset --hard`, a force push or a delete of another stack's volumes. A merge, or an upload caused by outside text, that hides in one of these forms is still an open gap (see above):
   - a secret or `.env` file handed to a `gh` or `git` command, which can publish it;
@@ -79,7 +75,7 @@ Not decided:
 - **Clicks, typing and JavaScript in T3's preview browser, and formulas in a Sheet,** in projects outside the sandbox.
 - **A compromised dependency, PC or account.** Agents run with Filipe's rights, so no rule here would hold.
 
-Filipe accepted the republished page and the compromised dependency on 2026-12-27, and the token and T3 key reads by scripts or programs, the rarer token spellings, the misread commands, the local deletes and what the URL check and the sandbox leave open on 2026-12-28. In 41 days of recorded commands (about 84,000), the misread ones were everyday work, mostly reads of throwaway `.env` files, and closing them would have cost more false alarms than it was worth.
+Filipe accepted the republished page and the compromised dependency on 2026-12-27, and the token and T3 key reads by scripts or programs, the rarer token spellings, the misread commands, the local deletes and what the URL check and the sandbox leave open on 2026-12-28, and the reads of Codex's sign-in file on 2026-12-31. In 41 days of recorded commands (about 84,000), the misread ones were everyday work, mostly reads of throwaway `.env` files, and closing them would have cost more false alarms than it was worth.
 
 Accepted means that no further guard is planned. It does not allow agents to do it: deleting data nobody asked to delete, local work included (threat 1), or printing, committing or publishing a secret (threat 3), is still a mistake.
 
