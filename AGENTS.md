@@ -17,3 +17,4 @@ Language, size and risk, review gates and model policy: `~/.agents/claude/workfl
 - **Model exceptions:** none
 - **Actions minutes:** public (free)
 - **Guards:** a change to a `bash-policy.py` allow or deny regex adds `--test` cases for bypass forms (substitution, heredoc to a shell, line continuation, quoted tokens, a newline, a non-ASCII space or digit inside the command). After a PASS on a guard, the reviewer's remaining warnings go to Filipe or a follow-up issue, not into another matcher change.
+- **Rules files:** a PR that shortens one (this file, or one under `claude/` or `skills/`) gets a sentence-by-sentence comparison of the old and new text before the first review.

@@ -55,6 +55,7 @@ Answer, one line each, every item that applies (the acceptance may already answe
 - **Access and exposure:** who reaches the service from where, and which test hooks or debug switches stay local-only.
 - **Questions for Filipe:** a product trade-off or a rule Filipe holds is a plan question, not a note. Name the concrete case it decides, say first what the user would see, and give what each option gains and costs. Never ask what the issue or a decision record settles. Show new art (icons, figures) rendered with the plan.
 - **Premises:** each fact the plan rests on is checked against the model, live data, the docs or a throwaway run before approval, not assumed.
+- **Dependencies:** in a plan with several issues, whatever an issue's acceptance needs from another issue is produced by an earlier one; another repo's issues and milestones that the plan depends on are checked again when the plan is approved, not only when it is written.
 - **Size:** count the units (screens, routes, migrations, tables, triggers) and the test fixtures each acceptance item needs, and estimate hand-written lines from them. Starting estimates, for a project with no history of its own: ~200 lines each for a form's edit, remove and drill-down flows, Hi tests at about the code's size, plus any migration SQL and live-evidence script. A project that has measured its own figures uses those (aconta: about 300 lines per screen). A Hi issue heavy on DB or privacy tests (a positive control per check) is Lg.
 
 **Roadmap.** Follow the framework file ("Framework"): issue PRs leave roadmap rows alone, except as it says at the start and end of a phase or milestone, for a new issue, for a scope Filipe changed, and under `**Roadmap rows:** per issue`. When this issue is the first or the last open one of its phase or milestone, the plan covers that work too (`start` says so only under `epics`). Under `epics`, an acceptance that reads `To be written when the issue is planned` is written in the plan and, on approval, put in the issue body (`gh issue edit <N> --body-file <file>`, never from an empty file).
@@ -79,6 +80,7 @@ Before the first edit, and when you resume an issue, check where you are: `git r
 - Exercise each behaviour of the issue the way the user would, on the surface the user sees; a green internal check is not enough. A behaviour that was not exercised is not done: say which one and why.
 - When the issue changes something a person sees or does in a browser, follow the `browser-proof` skill and put its statement table in the PR. Its subagent looks at the screenshots; you do not `Read` them.
 - A check command or settings step handed to Filipe (in the PR, the docs or `--owner-actions`) runs once first, or is checked through the API (that the account and plan allow it).
+- When Filipe does a step by hand, ask in the same message for every fact the acceptance needs from it.
 
 ## 4. Review (profile `reviewed`)
 
