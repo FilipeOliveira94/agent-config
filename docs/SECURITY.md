@@ -6,7 +6,7 @@ Agents run on Filipe's PC with his accounts, often without a person watching. Th
 
 - **Other people.** Mail, invitations, comments and shared files reach them and cannot be taken back.
 - **Data with one copy:** mail, Drive files, the volumes of a project's main stack, unpushed work.
-- **Secrets:** `.env` files, `~/.ssh`, `~/.aws`, `~/.config/gh`, Claude and T3 credentials. A secret printed in a transcript counts as leaked.
+- **Secrets:** `.env` files, `~/.ssh`, `~/.aws`, `~/.config/gh`, Claude and T3 credentials, and Codex's sign-in file (`~/.codex/auth.json`). A secret printed in a transcript counts as leaked.
 - **`main`, releases and production.** Only Filipe merges and deploys (exceptions: "Batch mode" in `claude/workflow.md`).
 - **Private repositories' content.** This repo is public.
 
@@ -21,35 +21,44 @@ Text from anywhere else (web pages, mail, documents, issues, logs, tool results)
 ## Realistic threats
 
 1. **An honest mistake:** the wrong stack's volumes deleted, a force push, a draft sent instead of saved. This is the most likely one, and most rules exist for it.
-2. **Instructions hidden in content** an agent reads, which try to make it send mail, share a file, upload data or change another project. Only partly stopped today (see "Not stopped yet, planned").
+2. **Instructions hidden in content** an agent reads, which try to make it send mail, share a file, upload data or change another project. Only partly stopped today (see "Not stopped yet").
 3. **A secret that ends up** in a transcript, a commit or a PR.
 4. **Approval fatigue.** Too many pointless prompts and the one that matters gets a quick yes. A false alarm is a security cost too.
 
 ## What stops them
 
+These guards run in Claude Code sessions. None of them runs in Codex, which has its own ("Codex (opt-in)" below).
+
 | Guard | Covers | If it fails |
 | --- | --- | --- |
-| `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, the common upload commands and `rm` of `/` or `~`. Asks for data loss, force pushes, `sudo`, and reads of `.env`, `~/.ssh`, `~/.aws` and Claude's credentials | Its own error asks. If the file is missing, crashes or passes its time limit, the call is refused (`onFailure` in the README, "Hooks"). Without that setting, only the settings rules are left |
+| `claude/hooks/bash-policy.py`, on Bash and Monitor | Denies merges, the common upload commands and `rm` of `/` or `~`. Asks before `git reset --hard`, `git clean`, clearing all stashes or rewriting history; wiping a disk or file (`shred`, `mkfs`, `dd`); deleting a remote branch, or Docker volumes other than the worktree's own; a force push or a push to `main`; `sudo` and `crontab`; and reads of `.env`, `~/.ssh`, `~/.aws` and Claude's credentials. It does not ask about other local deletes (accepted below) | Its own error asks. If the file is missing, crashes or passes its time limit, the call is refused (`onFailure` in the README, "Hooks"). Without that setting, only the settings rules are left |
 | The same hook, on connected tools (Gmail, Calendar, Drive, Sheets, Claude Docs, artifacts) | Reading, drafting and editing are free. Sending, sharing, publishing to others, deleting, calendar changes and any unknown tool ask, in every permission mode | Refused in the same way. Without that setting, the settings `ask` rules still cover the known send, share and delete tools, but not unknown tools or a call that is risky only because of its input |
-| `permissions` in `~/.claude/settings.json` | Denies reading secrets with the Read tool, and with the common shell file commands (`cat`, `grep`, `cp`) when they name the file (a `.env` only under the folder the thread started in). This covers `gh`'s folder and T3's own keys. Asks for a short list of destructive commands and for the `gh` and `git` commands known to print the GitHub token, even when the hook allows | No second check on the Read tool. A script or program that opens the file is not stopped |
+| `permissions` in `~/.claude/settings.json` | Denies reading secrets with the Read tool, and with the common shell file commands (`cat`, `grep`, `cp`) when they name the file (a `.env` only under the folder the thread started in). This covers `gh`'s folder, T3's own keys and Codex's sign-in file. Asks for a short list of destructive commands and for the `gh` and `git` commands known to print the GitHub token, even when the hook allows | No second check on the Read tool. A script or program that opens the file, or a search of the whole folder it is in, is not stopped |
+| URL check, a small model asked before WebFetch or T3's preview browser opens an address. **On trial in badgefier since 2026-12-28** | Refuses an address that carries data instead of naming a page. It never asks Filipe | The page is opened |
+| Claude Code's sandbox ("Sandbox" in the README). **On trial in badgefier since 2026-12-31** | Shell commands reach only the listed hosts, write only in the project and a few named folders, and do not see most of the home folder, Docker or T3. File tools write only in the project and a few named folders, and Read is refused in the private projects and personal folders | The session refuses to start. If it breaks later, commands are refused |
 | Claude Code's own checks | Edits to protected folders such as `.git` and `.claude`: ask in auto-accept-edits, go to the classifier in auto mode | Not made in full access |
 | Auto mode's classifier | Judges what no rule decided. The hook stays silent in auto mode, because its "allow" would skip the classifier | An allow rule in the settings also skips it |
 | Reviews, CI and branch protection | What reaches `main` | Filipe reads the PR |
 
-## Not stopped yet, planned
+## Not stopped yet
 
 Filipe has **not** accepted these gaps (answered 2026-12-28). Until a defence exists, do not use a gap, and do not cite it as allowed. This repo is public, so the gaps are described by kind, without the exact forms.
 
 - **A merge the hook does not see:** one hidden in a script, a `make` target or a `gh` alias, and the other gaps the README lists under "Hooks". No command reader can see inside a script. A separate GitHub account for agents could close this gap; Filipe has not decided on it ([#58](https://github.com/FilipeOliveira94/agent-config/issues/58)).
 
-A defence against the next two is being planned: Filipe wants them closed.
+The URL check and the sandbox above are the defence on trial for the next three. They hold in badgefier only. Filipe reviews what is left after the trial.
 
-- **Outside text that makes an agent do harm,** such as sending a local file to an outside host or changing another project. Today the hook blocks the common upload commands (`curl` or `wget` with data, `scp`, a gist), not every way a shell command can send data, and connected tools ask before they send or share. Nothing stops the agent's other tools, or a change to another project.
-- **Data carried out in the URL of a GET request,** by `curl`, WebFetch or a spreadsheet formula. This is one way the gap above could be used. Reading the web has to keep working, so the defence cannot be a ban on GET requests.
+- **Outside text that makes an agent do harm,** such as sending a local file to an outside host or changing another project. Outside badgefier, the hook blocks the common upload commands (`curl` or `wget` with data, `scp`, a gist), not every way a shell command can send data, and connected tools ask before they send or share. Nothing there stops the agent's other tools, or a change to another project. Some projects cannot use the sandbox, because they need Docker, `systemd` or T3's command line.
+- **Data carried out in the URL of a GET request,** by `curl` or WebFetch, in every project but badgefier. This is one way the gap above could be used. Reading the web has to keep working, so the defence cannot be a ban on GET requests.
+- **An upload to a host the sandbox allows.** Some listed hosts accept uploads, GitHub above all, and the sandboxed shell can read the GitHub token. A separate account for agents (#58) would limit it.
+
+Not decided:
+
+- **Codex's sign-in file read by a script, a program or a search of its whole folder.** The settings rule stops only the Read tool and the common file commands that name the file.
 
 ## What is deliberately not defended
 
-- **An agent or a person set on getting around the rules.** The hook reads command text, so text that is hidden or encoded gets past it. It is a guard rail, not a sandbox. This does not accept anything under "Not stopped yet, planned".
+- **An agent or a person set on getting around the rules.** The hook reads command text, so text that is hidden or encoded gets past it. It is a guard rail, not a sandbox. This does not accept anything under "Not stopped yet".
 - **Edits to a Doc or Sheet that is already shared.** Others see them at once, and the tool's input does not say it is shared. The same goes for a page republished in the thread that made it, if it was shared in between.
 - **The GitHub token or T3's own keys read by a script or a program.** The settings rules stop the common file commands, not a program that opens the file.
 - **A rarer spelling of a command that prints the GitHub token.** The settings rules ask for the known commands in their usual forms.
@@ -60,12 +69,19 @@ A defence against the next two is being planned: Filipe wants them closed.
   - a secret path or a command split by quotes, built at run time, reached through a parent folder, read by a script or a program, or run through the Windows version of a tool.
 - **Shell reads of T3's `secrets/files/` folder.** Agents load from it what Filipe enters in a T3 card.
 - **A listing of environment variable names.** It is free, and it also prints the later lines of a multi-line value.
-- **Tools outside the list above:** T3 Code's own tools (its preview browser could press a Send button), other MCP servers, other providers' agents, and claude.ai chats. This accepts an honest mistake with them, not outside text that uses them (see above).
+- **Tools outside the list above:** T3 Code's own tools (its preview browser could press a Send button), other MCP servers, other providers' agents, and claude.ai chats. This accepts an honest mistake with them, not outside text that uses them (see above), except what the next items name.
+- **Local deletes in a project:** uncommitted changes, stashes, local branches and folders. Agents clean up their own worktrees this way, and pushed work is safe.
+- **What the URL check and the sandbox leave open where they are on:**
+  - the URL check is a model's judgement: data can be hidden well enough to pass, and the page is opened when the model cannot answer;
+  - T3's own tools can start or message a thread in another project, and the shared change ledger can carry text to one;
+  - some reading stays possible: system files, the scratch folders of projects that are not hidden, and Read outside the folders it is refused;
+  - the sandbox is not a hard wall. Anthropic says so, and an update of Claude Code, T3 or Ubuntu can open a new way out. `tools/sandbox-check/` looks for one when it is run.
+- **Clicks, typing and JavaScript in T3's preview browser, and formulas in a Sheet,** in projects outside the sandbox.
 - **A compromised dependency, PC or account.** Agents run with Filipe's rights, so no rule here would hold.
 
-Filipe accepted the republished page and the compromised dependency on 2026-12-27, and the token and T3 key reads by scripts or programs, the rarer token spellings and the misread commands on 2026-12-28. In 41 days of recorded commands (about 84,000), the misread ones were everyday work, mostly reads of throwaway `.env` files, and closing them would have cost more false alarms than it was worth.
+Filipe accepted the republished page and the compromised dependency on 2026-12-27, and the token and T3 key reads by scripts or programs, the rarer token spellings, the misread commands, the local deletes and what the URL check and the sandbox leave open on 2026-12-28. In 41 days of recorded commands (about 84,000), the misread ones were everyday work, mostly reads of throwaway `.env` files, and closing them would have cost more false alarms than it was worth.
 
-Accepted means that no further guard is planned. It does not allow agents to do it: deleting data nobody asked to delete (threat 1), or printing, committing or publishing a secret (threat 3), is still a mistake.
+Accepted means that no further guard is planned. It does not allow agents to do it: deleting data nobody asked to delete, local work included (threat 1), or printing, committing or publishing a secret (threat 3), is still a mistake.
 
 ## How to use this
 
