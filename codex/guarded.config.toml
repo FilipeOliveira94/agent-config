@@ -23,7 +23,7 @@ approval_policy = "on-request"
 "~/.local/share/andon/andon.db*/**" = "deny"
 "~/.local/share/andon/evening" = "deny"
 # Downloads: a real bank statement can be here. Plain paths, not wildcards: a
-# wildcard adds one sandbox argument per file, and a big folder stops every command.
+# wildcard adds sandbox arguments for each file, and a big folder stops every command.
 "~/Downloads" = "deny"
 "~/Download" = "deny"
 "~/Transferências" = "deny"

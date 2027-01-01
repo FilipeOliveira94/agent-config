@@ -28,7 +28,7 @@ Besides credentials and workspace `.env` files, the profile denies these:
 
 Never deny all of `~/.local/share/andon`. Git's global hooks are in `hours/git-hooks`, and Git skips a hook it cannot read with only a hint. The working-hours check and each repo's own hooks would then be off. Codex 0.180.0 does not reopen `hours/` with a narrower `read` rule. `test_sandbox.py` covers this.
 
-Use plain paths for folders, not wildcards. In Codex 0.180.0 a wildcard that matches a folder leaves its files readable, and one that matches the files (`/**`) adds sandbox arguments for each of them. With 5,000 files no command could start.
+Use plain paths for folders, not wildcards. In Codex 0.180.0 a wildcard that matches a folder leaves its files readable, and one that matches the files (`/**`) adds sandbox arguments for each of them. With 5,000 files no command could start. A denied folder that is a symlink to an absolute path also stops every command (`Can't mount tmpfs`): deny the real path instead.
 
 **Windows folders are not in the profile.** Their path has the Windows user name, and Filipe's PC does not mount the Windows disk. Under WSL, or with that disk mounted, add a line for each of these that exists, with the real path:
 
@@ -56,8 +56,8 @@ What the denies do not stop:
 - **A session without the profile.** Full access has no filesystem isolation, and an older `sandbox_mode` setting replaces the profile. T3 sessions may not apply it: verify there separately.
 - **The hook alone.** The adapter has no rule for these folders, so where only the hook runs, nothing blocks a read.
 - **A program outside the sandbox** that opens the files, such as an MCP server, a local service or a container.
-- **Copies elsewhere,** such as a home backup, the trash, a synced cloud drive, a folder named in `ODP_TRINO_SECRETS_DIR`, `GOVERNED_METRICS_TRINO_DIR` or `GMM_TRINO_SECRETS_DIR`, the target of a symlink, or text already in a transcript.
-- **Other browsers,** T3's preview browser included, and mail programs. Another browser needs its own lines.
+- **Copies elsewhere,** such as a home backup, the trash, the file manager's previews in `~/.cache/thumbnails`, a synced cloud drive, a folder named in `ODP_TRINO_SECRETS_DIR`, `GOVERNED_METRICS_TRINO_DIR` or `GMM_TRINO_SECRETS_DIR`, the target of a symlink, or text already in a transcript.
+- **Other browsers,** T3's preview browser included, and mail programs such as Thunderbird, where a statement can arrive. Another browser needs its own lines.
 - **A database file that Andon replaces or adds while a command runs.** That command can read it. The next command cannot.
 
 ## Update an installed profile
