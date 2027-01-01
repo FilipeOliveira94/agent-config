@@ -13,6 +13,31 @@ approval_policy = "on-request"
 "~/.codex/auth.json" = "deny"
 "~/.t3/userdata/secrets" = "deny"
 "~/.t3/service.env" = "deny"
+# Benchmark incidents no agent may read.
+"~/.local/share/pipeline-oncall-agent/heldout" = "deny"
+# Trino passwords.
+"~/.config/odp" = "deny"
+# Andon's database, its backups and its report. Never deny the whole folder:
+# Git's hooks are in its hours/ folder, and Git skips a hook it cannot read.
+"~/.local/share/andon/andon.db*" = "deny"
+"~/.local/share/andon/andon.db*/**" = "deny"
+"~/.local/share/andon/evening" = "deny"
+# Downloads: a real bank statement can be here. Plain paths, not wildcards: a
+# wildcard adds sandbox arguments for each file, and a big folder stops every command.
+"~/Downloads" = "deny"
+"~/Download" = "deny"
+"~/Transferências" = "deny"
+"~/Transferencias" = "deny"
+# Browser profiles and caches: signed-in sessions and saved pages.
+"~/.mozilla" = "deny"
+"~/.config/mozilla" = "deny"
+"~/.cache/mozilla" = "deny"
+"~/snap/firefox" = "deny"
+"~/.config/google-chrome" = "deny"
+"~/.cache/google-chrome" = "deny"
+"~/.config/chromium" = "deny"
+"~/.cache/chromium" = "deny"
+"~/snap/chromium" = "deny"
 
 [permissions.guarded.filesystem.":workspace_roots"]
 "." = "write"
