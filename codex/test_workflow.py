@@ -9,7 +9,8 @@ BATCH = "claude/workflow/batch-mode.md"
 THREADS = "claude/workflow/threads.md"
 CYCLE = "skills/issue-cycle/SKILL.md"
 CODEX = "codex/README.md"
-EDITED = (WORKFLOW, BATCH, THREADS, CYCLE, CODEX)
+GUARD = "tools/merge-guard/README.md"
+EDITED = (WORKFLOW, BATCH, THREADS, CYCLE, CODEX, GUARD)
 
 
 def read(name):
@@ -64,8 +65,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_claude_rechecks_codex_work(self):
         self.assert_phrases(section(WORKFLOW, "Reviewers"),
-                            "during a usage limit or not", "have checked its latest commit",
-                            "Any later commit reopens it", "`Pending: Claude recheck of <short SHA>`",
+                            "during a usage limit or not", "have passed its latest commit",
+                            "the independent check when Codex ran it", "Any later commit reopens it", "`Pending: Claude recheck of <short SHA>`",
                             "An advisory Codex review does not trigger it")
         self.assert_phrases(section(WORKFLOW, "Merge handoff"), "A pending Claude recheck")
         self.assert_phrases(section(BATCH, "Handoff"), "a pending Claude recheck")
@@ -78,7 +79,7 @@ class WorkflowTests(unittest.TestCase):
                             "two failed hypotheses, two substantive plan rejections, or a stop",
                             "GPT-6.2 Sol at medium effort",
                             "never replaces a gate, lifts a stop, or delays",
-                            "normal checks and required reviewers",
+                            "normal checks and required reviewers", "Do not wait for the advice or retry it",
                             'log note "codex-advisory: ', '"codex-advisory skipped: <why>"')
         for text in (section(WORKFLOW, "Reviewers"), section(CYCLE, "4. Review (profile `reviewed`)")):
             self.assertIn("threads.md#extra-codex-review", text)

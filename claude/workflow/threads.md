@@ -55,8 +55,8 @@ Advice from Codex, in an OpenAI-approved project whose Codex account has allowan
 
 - **When:** once on a finished Hi branch, started together with the first required reviewer, and once each time Claude is stuck: two failed hypotheses, two substantive plan rejections, or a stop in "Reviewers".
 - **How:** GPT-6.2 Sol at medium effort, at any rating, in a fresh read-only review delegate under the packet, data and verdict rules of [Codex quota reviews](#codex-quota-reviews). For a finished branch, send the complete review packet. When stuck, send the problem, each attempt and what it showed.
-- **Advice only:** it never replaces a gate, lifts a stop, or delays a required review, a report to Filipe or the PR. The effort proposal in the Model policy still goes out. Check each finding against the code; a fix for one that holds goes through the normal checks and required reviewers, and after the PR opened it is pushed as a feedback commit.
-- **Record:** `change-ledger log note "codex-advisory: <findings, and which held>"`, or `"codex-advisory skipped: <why>"` when one of these moments came in an approved project and no review ran. Do not write it as a reviewer line in the PR text, which would count as a review round.
+- **Advice only:** it never replaces a gate, lifts a stop, or delays a required review, a report to Filipe or the PR. The effort proposal in the Model policy still goes out. Check each finding against the code; a fix for one that holds goes through the normal checks and required reviewers, and after the PR opened it gets the same rounds as a feedback commit, with no `- feedback:` line. Do not wait for the advice or retry it.
+- **Record:** `change-ledger log note "codex-advisory: <findings, and which held>"`, or `"codex-advisory skipped: <why>"` when one of these moments came in an approved project and no review ran, or none had answered by the time the PR was handed off. Do not write it as a reviewer line in the PR text, which would count as a review round.
 
 ## A new model version
 
