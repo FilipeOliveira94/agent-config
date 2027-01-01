@@ -4,7 +4,7 @@ Read this in a project whose "Agent workflow" block has a `- **Batch mode …**`
 
 ## The coordinator
 
-Filipe can designate a Codex coordinator while Claude is available. It runs the batch and uses the usual Claude workers and Sonnet reviewers, subject to the project's model exceptions. For a confirmed Claude subscription limit affecting the needed worker or reviewer, it switches that stage to the fallback below without asking Filipe to approve each switch. A developer handoff does not confer a coordinator designation.
+Filipe can designate a Codex coordinator while Claude is available. It runs the batch and uses the usual Claude workers and Sonnet reviewers, subject to the project's model exceptions. For a confirmed Claude subscription weekly limit affecting the needed worker or reviewer, it switches that stage to the fallback below without asking Filipe to approve each switch. A developer handoff does not confer a coordinator designation.
 
 - One thread, in the project's main checkout. It groups the open work into batches and runs 3 or 4 issue threads at once.
 - It reads only the one-line handoff of each PR, and at level 3 also the `## Hi evidence` section of a Hi PR.
@@ -31,7 +31,7 @@ A plan that stops ("What the rating decides" and the project's `Plan stops` line
 
 ## Handoff
 
-The issue thread sends the coordinator one line: the PR, its risk as seen at the end, each check with its state, and each reviewer's verdict. Outside level 3, the coordinator hands Hi PRs to Filipe.
+The issue thread sends the coordinator one line: the PR, its risk as seen at the end, each check with its state, each reviewer's verdict, and a pending Claude recheck when there is one. Outside level 3, the coordinator hands Hi PRs to Filipe.
 
 ## Ending it
 
@@ -41,12 +41,13 @@ Batch mode ends when a merged PR removes the line and the project's main checkou
 
 Use [Codex quota reviews](threads.md#codex-quota-reviews) for every required review. In batch mode keep the OpenAI approval line on the default branch and the separate coordinator designation. A reviewer or issue worker never inherits either coordinator or merge authority.
 
-- Use the confirmed usage limit defined in the review rule above. Keep project OpenAI authorization, the existing worktree and the approved scope. Use fresh provider context for any continuing issue thread.
+- Before launching each thread, the coordinator runs `claude -p "/usage"` and reads the `Current week (all models)` line. In an OpenAI-approved project, above 95% and before the limit is reached, it holds that launch and proposes the Codex fallback to Filipe, with the percentage and the reset time. Filipe's yes covers new launches until that reset. An approved proposal follows the same project approval, models, data limits and Codex rules as a confirmed limit, but required reviews stay on Sonnet while Claude is available. Running threads go on. The `Current session` line (the 5-hour limit) never leads to Codex: when it is used up, launch after its reset. If the command shows no weekly line, launch on Claude and say so in the next report to Filipe.
+- Use the confirmed weekly limit defined in the review rule above. Keep project OpenAI authorization, the existing worktree and the approved scope. Use fresh provider context for any continuing issue thread.
 - Dispatch routine implementation to GPT-6.2 Sol at medium effort and Hi or Lg implementation to GPT-6.3 Astra at high effort, unless a project exception sets a different permitted route.
 
 ## Codex merge gate
 
-Codex merge authority is available only after a separately verified, provider-independent gate is enabled for the project. The gate must verify the owner-designated coordinator from a trusted identity source, and verify eligibility, risk, approvals, required reviews and checks against the current PR head. Bind the merge request to that exact head SHA, and refuse it if the head changes. It must refuse requests from workers and reviewers, a missing or expired designation, a wrong project or checkout, a changed head, and blocked or owner-reserved decisions. Keep merge authority outside the agent's editable workspace. Apply the restriction to the shell and direct T3 merge path, and verify that a worker or reviewer using the same account cannot merge outside the gate.
+Codex merge authority is available only after a separately verified, provider-independent gate is enabled for the project. The gate must verify the owner-designated coordinator from a trusted identity source, and verify eligibility, risk, approvals, required reviews and checks against the current PR head. Bind the merge request to that exact head SHA, and refuse it if the head changes. It must refuse requests from workers and reviewers, a missing or expired designation, a wrong project or checkout, a changed head, and blocked or owner-reserved decisions. Keep merge authority outside the agent's editable workspace. Apply the restriction to the shell and direct T3 merge path, and verify that a worker or reviewer using the same account cannot merge outside the gate. It must also refuse a head with a pending Claude recheck ("Reviewers" in `workflow.md`).
 
 The [merge guard](../../tools/merge-guard/README.md) requires an isolated coordinator and a trusted review record. A shared user account cannot establish that identity. Before enabling this route, verify an eligible merge and each denial in a fixture, including an exhausted Claude account or simulated quota failure. Until then a Codex coordinator can prepare a merge-ready handoff. If Claude is unavailable, send it to Filipe or wait at the merge gate.
 

@@ -20,7 +20,7 @@ Filipe's development flow, loaded into every Claude Code session. Each project's
 
 - No agent merges, deletes a branch, pushes `main` or deploys. Two exceptions: the batch-mode coordinator's merge, and `tools/repo-starter/`, which pushes the first commit of a repo it has just created, after Filipe's yes to its preview.
 - Agents create and update GitHub issues only as the project's framework file describes ("Framework"). They never close an issue or a milestone: the merge closes issues, and Filipe closes milestones. Reopening is allowed, and an agent that adds a sub-issue to a closed epic reopens it.
-- Reviewers run as subagents. A Claude usage limit can trigger a Codex handoff under the Model policy.
+- Reviewers run as subagents. A Claude weekly usage limit can trigger a Codex handoff under the Model policy.
 - The `bash-policy.py` hook denies every PR merge except the coordinator's, and any command whose text only mentions one. Pass such text in a file (`--body-file`, `git commit -F`).
 - Every project repo must have GitHub's "Automatically delete head branches" on (`delete_branch_on_merge`), so nobody deletes a merged branch by hand.
 
@@ -96,7 +96,9 @@ A bug or issue found during the work is recorded as the framework says, with a `
 - Fix every critical issue and every NOT MET criterion, then run that reviewer again. Stop and report to Filipe when the same finding is still open after 2 fix rounds, or when `code-reviewer` returned BLOCK in 3 rounds of one change (counted across all its rounds, consecutive or not, even when the findings differ).
 - When `po-reviewer` returns NEEDS FILIPE, put the question in the plan or the PR. Do not decide it yourself.
 - Show `po-reviewer`'s verdict with the plan, and each reviewer's final verdict in the PR text.
-- Reviewers run on Sonnet while Claude is available. During a confirmed Claude usage limit, use [Codex quota reviews](workflow/threads.md#codex-quota-reviews) in OpenAI-approved projects with or without batch mode. A project's own reviewers say `model: sonnet` in their frontmatter, not a versioned ID. Never override their model with the Agent tool's `model` parameter.
+- Reviewers run on Sonnet while Claude is available. During a confirmed Claude weekly usage limit, use [Codex quota reviews](workflow/threads.md#codex-quota-reviews) in OpenAI-approved projects with or without batch mode. A project's own reviewers say `model: sonnet` in their frontmatter, not a versioned ID. Never override their model with the Agent tool's `model` parameter.
+- **Claude recheck.** When Codex wrote any part of a change or gave one of its required reviews, during a usage limit or not, the PR is not ready to merge until Claude's required reviewers for the finished branch (the ones the rating, the project and batch mode call for) have passed its latest commit. At level 3 that includes the independent check when Codex ran it. A review Claude already passed on that commit counts. The first recheck covers the whole branch. Any later commit reopens it, for the changes since the commit Claude last checked; `code-reviewer` is skipped when those are docs-only or text-only. The PR's own thread runs the recheck once Claude is available, and in batch mode the coordinator resumes that thread for it. The coordinator itself starts the independent check, never the issue thread, as "Level 3" says. Its findings are handled, and count toward the stops, like those of any other round. Until it passes, the PR text lists `Pending: Claude recheck of <short SHA>` under `## Owner actions`, and `change-ledger finish` gets the same text in `--owner-actions`. When it passes, remove that line and run `change-ledger finish --owner-actions` again with the other actions left, or `""` when there are none. An advisory Codex review does not trigger it.
+- **Extra Codex review.** In an OpenAI-approved project, ask Codex for advice once on a finished Hi branch and when Claude is stuck, as [Extra Codex review](workflow/threads.md#extra-codex-review) says. It is never a gate.
 
 ## Model policy
 
@@ -107,12 +109,12 @@ Current T3 models: **Sonnet** 5.6 (`claude-sonnet-5-6`), **Opus** 5.6 (`claude-o
 | Sonnet, medium | Default for Lo and Med issues below Lg. Use for ordinary SQL and dbt models, pipeline steps, application changes and tests. |
 | Opus, high | Start Hi or Lg issues here. Examples include CDC semantics, shared backfill machinery, money invariants and authorization. |
 | Haiku, low | Read-only discovery across the repo with Explore. |
-| GPT-6.2 Sol, medium | Independent, bounded Codex work such as test fixtures or CI diagnosis when assigned to Codex. Also the Sonnet-tier fallback. |
+| GPT-6.2 Sol, medium | Independent, bounded Codex work such as test fixtures or CI diagnosis when assigned to Codex. Also the Sonnet-tier fallback and the extra Codex review. |
 | GPT-6.3 Astra, high | Opus-tier fallback for complex work. |
 
 - Fable remains paused (Filipe, 2026-12-22), including in projects with a Fable exception. Filipe ends the pause by changing this file. Follow all other project model exceptions.
 - Ask Filipe before switching an active thread's model or effort outside the Claude quota handoff. Propose Opus high before implementation whenever an initial or revised rating is Hi or Lg and the active thread is below that model or effort. A project exception or a model and effort Filipe explicitly approved for the issue can set a different route. Propose Opus high when Sonnet has tried two failed hypotheses. On Opus, propose one effort step up after two failed hypotheses, two substantive plan rejections, or a stop in Reviewers. Name the trigger. A higher effort Filipe already set is allowed.
-- On a confirmed Claude subscription usage limit, use the Codex handoff in an OpenAI-approved project without asking Filipe to approve the switch. Follow [the thread instructions](workflow/threads.md). Choose the fallback by the Claude model tier. Work in the same checkout and branch with the same plan approvals, project rules and review gates. Run every reviewer required by the rating and the project, following the same quota review rules inside and outside batch mode. Stop before PR delivery if a required gate cannot be satisfied.
+- On a confirmed Claude subscription weekly usage limit, use the Codex handoff in an OpenAI-approved project without asking Filipe to approve the switch. Above 95% of the weekly limit but before it is reached, a coordinator only proposes the switch ([Claude quota fallback](workflow/batch-mode.md#claude-quota-fallback)). A 5-hour limit never switches to Codex: wait for its reset. Follow [the thread instructions](workflow/threads.md). Choose the fallback by the Claude model tier. Work in the same checkout and branch with the same plan approvals, project rules and review gates. Run every reviewer required by the rating and the project, following the same quota review rules inside and outside batch mode. Stop before PR delivery if a required gate cannot be satisfied.
 - Use ChatGPT Images for image creation and editing. Use GPT for video scripts, storyboards and programmatically rendered clips where suitable. Check current OpenAI video generation availability when asked for generated footage. If none is available, say so before choosing a provider.
 - Use subscription sign-in and standard speed for normal work. Check the account's remaining allowance before starting a large independent task.
 
@@ -135,6 +137,7 @@ Read `~/.agents/claude/workflow/threads.md` before handing out an issue, startin
 
 - Never ask for a merge while a check is red, cancelled, timed out or still running, or while the PR conflicts with `main`. Fix it or wait. A skipped check counts as green.
 - The handoff lists each check with its state.
+- A pending Claude recheck ("Reviewers") means the PR is not ready to merge, even with every check green. Hand it over as pending.
 - A check that cannot pass for a reason outside the PR: add a `- blocked:` line under "Questions and decisions" naming the check, the cause and the issue that fixes it (filed as "Framework" says when none exists), and hand the PR back as blocked, not as ready. Whether to merge anyway is Filipe's.
 
 ## Batch mode
