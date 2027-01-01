@@ -66,7 +66,8 @@ class WorkflowTests(unittest.TestCase):
     def test_claude_rechecks_codex_work(self):
         self.assert_phrases(section(WORKFLOW, "Reviewers"),
                             "during a usage limit or not", "have passed its latest commit",
-                            "the independent check when Codex ran it", "Any later commit reopens it", "`Pending: Claude recheck of <short SHA>`",
+                            "the independent check when Codex ran it",
+                            "starts the independent check, never the issue thread", "Any later commit reopens it", "`Pending: Claude recheck of <short SHA>`",
                             "An advisory Codex review does not trigger it")
         self.assert_phrases(section(WORKFLOW, "Merge handoff"), "A pending Claude recheck")
         self.assert_phrases(section(BATCH, "Handoff"), "a pending Claude recheck")
