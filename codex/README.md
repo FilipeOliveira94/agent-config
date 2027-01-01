@@ -7,12 +7,25 @@ In a disposable checkout with Codex CLI 0.180.0, the built-in `:workspace` permi
 ## Opt in after merge
 
 1. Run `python3 -m unittest discover -s codex -v` from the updated main checkout. The sandbox test must pass without a skip. It uses temporary files and an isolated Codex home. Never use actual secrets as fixtures.
-2. In the active Codex home, back up any existing configuration. Copy [guarded.config.toml](guarded.config.toml) as a named profile and start standalone Codex with `codex -p guarded`. Preserve other profiles. Inspect the effective profile in the new session. Network access is off, so remote Git and package downloads may require separate approval.
+2. Put [guarded.config.toml](guarded.config.toml) in two places in the active Codex home (`~/.codex` below). `codex -p guarded` reads the named copy. T3 reads only `config.toml`, and there the profile becomes the default of every Codex session, standalone ones included. In a terminal, outside agent sessions, from `~/.agents`:
+   - **Named copy:** `cp -n codex/guarded.config.toml ~/.codex/`. If one was already there, follow "Update an installed profile" instead. Preserve other profiles.
+   - **No `config.toml` yet:** `cp -n codex/guarded.config.toml ~/.codex/config.toml`, and skip the next three points.
+   - **Back up `config.toml`:** `cp -p ~/.codex/config.toml ~/.codex/config.toml.bak-$(date +%Y%m%d-%H%M%S)`
+   - **Its top lines:** above the first `[table]`, set `default_permissions = "guarded"` and `approval_policy = "on-request"`. Change a line that is already there: a second one with the same name stops Codex. Remove `sandbox_mode`, which replaces the profile.
+   - **Its tables:** this adds them at the end, and does nothing when the file already has them. In that case, add what is missing with step 6 of "Update an installed profile".
+
+     ```sh
+     grep -q '^\[permissions\.guarded' ~/.codex/config.toml || { echo; sed -n '/^\[permissions/,$p' codex/guarded.config.toml; } >> ~/.codex/config.toml
+     ```
+
+   - **Check both** with steps 7 and 8 of "Update an installed profile".
+
+   Network access is off, so remote Git and package downloads may require separate approval.
 3. Link [hooks.json](hooks.json) into the active Codex home only if no file exists. Otherwise merge just its PreToolUse entry after checking for existing registrations in hooks.json and config.toml. The command expects this repo at `~/.agents`. Review the script and shared policy, then use `/hooks` to trust the exact definition and restart. Repeat review when the code changes even if the command stays the same.
 4. In a disposable repository with no remotes, verify a normal status call and a blocked attempt to push a dummy branch to main. Require the hook denial before execution and an instruction to ask Filipe. A Git error is a failed smoke test. Independently repeat the profile and hook checks inside T3. Full access can override sandbox settings. A CLI result cannot establish T3 enforcement. Never perform real destructive operations to test a guard.
 5. If either layer is absent, untrusted, skipped or unverified, stop protected actions and ask Filipe. A chat reply cannot disable a denial. Keep the call blocked. Use native approval only when available for an allowed action, otherwise Filipe handles the action. Never retry a denied call via another tool.
 
-Rollback with `/hooks` and remove only this entry or link and the named profile. Leave other user settings intact.
+Rollback with `/hooks` and remove only this entry or link and the named profile. In `config.toml`, remove the `[permissions.guarded…]` tables and `default_permissions` together, since Codex does not start with the tables alone, and put back the `approval_policy` and `sandbox_mode` you had (the backup has them). Leave other user settings intact.
 
 ## Private folders
 
@@ -53,7 +66,7 @@ What no longer works in a guarded session, with or without an approval. In the s
 
 What the denies do not stop:
 
-- **A session without the profile.** Full access has no filesystem isolation, and an older `sandbox_mode` setting replaces the profile. T3 sessions may not apply it: verify there separately.
+- **A session without the profile.** Full access has no filesystem isolation, and an older `sandbox_mode` setting replaces the profile. A T3 thread does not use the named copy, only the default in `config.toml`. On 2027-01-01, with Codex 0.180.0 in auto mode, an old `config.toml` left the new folders readable in T3, and the updated one blocked them. The hook was not checked again there.
 - **The hook alone.** The adapter has no rule for these folders, so where only the hook runs, nothing blocks a read.
 - **A program outside the sandbox** that opens the files, such as an MCP server, a local service or a container.
 - **Copies elsewhere,** such as a home backup, the trash, the file manager's previews in `~/.cache/thumbnails`, a synced cloud drive, a folder named in `ODP_TRINO_SECRETS_DIR`, `GOVERNED_METRICS_TRINO_DIR` or `GMM_TRINO_SECRETS_DIR`, the target of a symlink, or text already in a transcript.
@@ -62,25 +75,35 @@ What the denies do not stop:
 
 ## Update an installed profile
 
-The profile in the Codex home is a copy, so a merge here does not change it. In a terminal, outside agent sessions:
+The Codex home has two copies of the profile: the named one, and the one in `config.toml`, the only one T3 uses. A merge here changes neither. In a terminal, outside agent sessions:
 
 1. `git -C ~/.agents pull --ff-only`
 2. `cd ~/.agents && python3 -m unittest discover -s codex` must end with `OK` and no skip.
-3. `ls ~/.codex/guarded.config.toml`. If it is missing, the profile was not installed this way: follow "Opt in after merge", or add the new `deny` lines by hand where `[permissions.guarded.filesystem]` is. Then go to step 6.
+3. `ls ~/.codex/guarded.config.toml`. If it is missing, run `cp codex/guarded.config.toml ~/.codex/` and go to step 6.
 4. `diff ~/.codex/guarded.config.toml codex/guarded.config.toml`. Only the new lines should differ. If you changed your copy, add the new lines by hand and go to step 6.
 5. `cp -p ~/.codex/guarded.config.toml ~/.codex/guarded.config.toml.bak && cp codex/guarded.config.toml ~/.codex/guarded.config.toml`
-6. Check it. This opens none of the files:
+6. Update `config.toml`. If `grep '^\[permissions\.guarded' ~/.codex/config.toml` prints nothing, the profile is not in it: do the `config.toml` points of step 2 in "Opt in after merge", then go to step 7. Otherwise back it up and list what it lacks:
 
    ```sh
-   codex -p guarded sandbox -- bash -c 'for p in ~/.local/share/pipeline-oncall-agent/heldout ~/.config/odp ~/.local/share/andon/andon.db ~/Downloads ~/.config/google-chrome ~/.config/mozilla ~/snap/firefox; do test -r "$p" && echo "READABLE $p" || echo "blocked $p"; done; test -x ~/.local/share/andon/hours/git-hooks/pre-commit && echo "Git hooks reachable"'
+   cp -p ~/.codex/config.toml ~/.codex/config.toml.bak-$(date +%Y%m%d-%H%M%S)
+   grep '^[^#]' codex/guarded.config.toml | grep -vxFf ~/.codex/config.toml
    ```
 
-   It must print `blocked` seven times, then `Git hooks reachable`. A folder that does not exist also prints `blocked`.
-7. Restart open Codex sessions started with `codex -p guarded`. Run the same `test -r` loop inside a T3 Codex thread, without the `codex` prefix. If it prints `READABLE`, T3 does not apply the profile, and these folders are open there.
+   Add only the lines it prints, each under the same `[table]` as in `codex/guarded.config.toml`: the `**/` ones go under `":workspace_roots"`, the other `deny` lines under `[permissions.guarded.filesystem]`. Never paste the whole file. If the path or setting is already there with another value or spacing, change that line, because Codex does not start with a duplicate. Run the `grep` line again: it must print nothing.
+7. Check both copies, the named one first. This opens none of the files:
+
+   ```sh
+   check='for p in ~/.local/share/pipeline-oncall-agent/heldout ~/.config/odp ~/.local/share/andon/andon.db ~/Downloads ~/.config/google-chrome ~/.config/mozilla ~/snap/firefox; do test -r "$p" && echo "READABLE $p" || echo "blocked $p"; done; test -x ~/.local/share/andon/hours/git-hooks/pre-commit && echo "Git hooks reachable"'
+   codex -p guarded sandbox -- bash -c "$check"
+   codex sandbox -- bash -c "$check"
+   ```
+
+   Each must print `blocked` seven times, then `Git hooks reachable`. A folder that does not exist also prints `blocked`. `READABLE` from the second command alone means `config.toml` is out of date. If Codex reports an error in `config.toml`, fix that line or copy the backup back. This check does not notice a leftover `sandbox_mode`: look for it with `grep -n sandbox_mode ~/.codex/config.toml`.
+8. Restart open Codex sessions. In a new T3 Codex thread, in auto mode and not full access, run the `for … done` loop from `check` on its own. If it prints `READABLE`, these folders are open in T3: stop and ask Filipe.
 
 ## Skills and reviews
 
-Codex discovers the same [skills](../skills) in `~/.agents/skills`. No copied skills or separate install are needed. Start a new session after an update. Read [quota reviews](../claude/workflow/threads.md#codex-quota-reviews) when Claude reaches its weekly limit. Reviewers require independently enforced read-only access. The guarded developer profile permits edits and cannot serve as that reviewer restriction.
+Codex discovers the same [skills](../skills) in `~/.agents/skills`. No copied skills or separate install are needed. Start a new session after an update. Read [quota reviews](../claude/workflow/threads.md#codex-quota-reviews) when Claude reaches its weekly limit. Reviewers require independently enforced read-only access. The guarded developer profile permits edits and cannot serve as that reviewer restriction. With it as the default in `config.toml`, check that a T3 review delegate is still read-only: this was not tried.
 
 See [security limits](../docs/SECURITY.md#codex-opt-in) and the official [permissions](https://developers.openai.com/codex/permissions) and [hooks](https://developers.openai.com/codex/hooks) guides.
 
