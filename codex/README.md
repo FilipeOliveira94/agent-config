@@ -30,7 +30,7 @@ What no longer works in a guarded session, with or without an approval. In the s
 
 - **pipeline-oncall-agent:** `python -m evals.split check` and `amend`, and any recorder that writes to the kept-aside folder.
 - **open-data-platform:** `make trino-auth` and every target that depends on it: the ones that start or use Spark, Trino or Airflow.
-- **governed-metrics-mcp:** the server against the real Trino, `evals/check_answers.py` and the `integration` tests.
+- **governed-metrics-mcp:** whatever logs in to the real Trino from the shell: the server, `make export-sample`, `evals/check_answers.py`, `evals/run.py full` and the `integration` tests. Registered as an MCP server, it runs outside the sandbox and still reads its password.
 - **Andon:** the installed `andon` command when it uses the real database, such as `andon ask`. `andon may-merge` and a checkout with `--db <test file>` do not use it.
 
 What the denies do not stop:
@@ -38,7 +38,7 @@ What the denies do not stop:
 - **A session without the profile.** Full access has no filesystem isolation, and an older `sandbox_mode` setting replaces the profile. T3 sessions may not apply it: verify there separately.
 - **The hook alone.** The adapter has no rule for these folders, so where only the hook runs, nothing blocks a read.
 - **A program outside the sandbox** that opens the files, such as an MCP server, a local service or a container.
-- **Copies elsewhere,** such as a home backup, a folder named in `ODP_TRINO_SECRETS_DIR` or text already in a transcript.
+- **Copies elsewhere,** such as a home backup, a folder named in `ODP_TRINO_SECRETS_DIR`, `GOVERNED_METRICS_TRINO_DIR` or `GMM_TRINO_SECRETS_DIR`, the target of a symlink, or text already in a transcript.
 - **A database file that Andon replaces or adds while a command runs.** That command can read it. The next command cannot.
 
 ## Update an installed profile
@@ -47,8 +47,8 @@ The profile in the Codex home is a copy, so a merge here does not change it. In 
 
 1. `git -C ~/.agents pull --ff-only`
 2. `cd ~/.agents && python3 -m unittest discover -s codex` must end with `OK` and no skip.
-3. `ls ~/.codex/guarded.config.toml`. If it is missing, the profile was not installed this way: follow "Opt in after merge", or add the new `deny` lines by hand where `[permissions.guarded.filesystem]` is.
-4. `diff ~/.codex/guarded.config.toml codex/guarded.config.toml`. Only the new lines should differ. If you changed your copy, add the new lines by hand and skip step 5.
+3. `ls ~/.codex/guarded.config.toml`. If it is missing, the profile was not installed this way: follow "Opt in after merge", or add the new `deny` lines by hand where `[permissions.guarded.filesystem]` is. Then go to step 6.
+4. `diff ~/.codex/guarded.config.toml codex/guarded.config.toml`. Only the new lines should differ. If you changed your copy, add the new lines by hand and go to step 6.
 5. `cp -p ~/.codex/guarded.config.toml ~/.codex/guarded.config.toml.bak && cp codex/guarded.config.toml ~/.codex/guarded.config.toml`
 6. Check it. This opens none of the files:
 
