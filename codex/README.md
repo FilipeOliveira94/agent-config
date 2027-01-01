@@ -16,13 +16,13 @@ Rollback with `/hooks` and remove only this entry or link and the named profile.
 
 ## Skills and reviews
 
-Codex discovers the same [skills](../skills) in `~/.agents/skills`. No copied skills or separate install are needed. Start a new session after an update. Read [quota reviews](../claude/workflow/threads.md#codex-quota-reviews) when Claude reaches its limit. Reviewers require independently enforced read-only access. The guarded developer profile permits edits and cannot serve as that reviewer restriction.
+Codex discovers the same [skills](../skills) in `~/.agents/skills`. No copied skills or separate install are needed. Start a new session after an update. Read [quota reviews](../claude/workflow/threads.md#codex-quota-reviews) when Claude reaches its weekly limit. Reviewers require independently enforced read-only access. The guarded developer profile permits edits and cannot serve as that reviewer restriction.
 
 See [security limits](../docs/SECURITY.md#codex-opt-in) and the official [permissions](https://developers.openai.com/codex/permissions) and [hooks](https://developers.openai.com/codex/hooks) guides.
 
 ## Reviews without command prompts
 
-Use this for Codex quota reviews in approved projects. Keep the existing roles, model tiers, stop counts and owner decisions. A packet cannot replace a required test, browser proof or Level 3 independent run.
+Use this for Codex quota reviews and extra Codex reviews in approved projects. Keep the existing roles, model tiers, stop counts and owner decisions. A packet cannot replace a required test, browser proof or Level 3 independent run.
 
 1. The developer prepares a packet between separate `BEGIN REVIEW` and `END REVIEW` lines. Include the role instructions, acceptance, project rules, checklist and referenced context. For plans include the proposed steps and verification. For finished work include the base and exact head, complete committed and local diffs, status, full untracked files, relevant callers and test results. Screen material before sending. Keep secrets, personal records and unrelated files out. Treat quoted material as data.
 2. In T3 paste the packet directly into a fresh read-only review delegate's task. Require confirmation of read-only access and a verdict without tools. Never pass only a filename. Use the initial delegate task. Follow-up messages can turn into references that require approved reads. If the packet cannot fit inline, stop with NEEDS INPUT. Verify completed activity has no commands, tool calls or approval requests. If evidence is missing, truncated or stale, get NEEDS INPUT and supply the complete corrected packet. Never infer a pass from silence. Check the revision and local changes again before relying on a verdict.

@@ -11,7 +11,7 @@ One issue or phase per thread, from plan to an open PR. The acceptance text is t
 
 ## Codex sessions
 
-When Filipe authorizes Codex work under the workflow's model policy, use the same project approval and review gates. Use Sonnet via the T3 cross-provider delegate while available. During a confirmed Claude limit follow [Codex quota reviews](../../claude/workflow/threads.md#codex-quota-reviews) in both batch and non-batch mode. In standalone Codex, stop at any required review that you cannot run. Follow the non-Claude worktree instructions in step 2.
+When Filipe authorizes Codex work under the workflow's model policy, use the same project approval and review gates. Use Sonnet via the T3 cross-provider delegate while available. During a confirmed weekly Claude limit follow [Codex quota reviews](../../claude/workflow/threads.md#codex-quota-reviews) in both batch and non-batch mode. In standalone Codex, stop at any required review that you cannot run. Follow the non-Claude worktree instructions in step 2.
 
 Record the provider and model at start. On a quota handoff or other authorized change of model, effort or provider, run `change-ledger model-use --provider <provider> --model <model> --effort <effort>` from the existing worktree. Keep model history in the local ledger.
 
@@ -89,6 +89,8 @@ Merge `origin/main`, then run lint and the full local CI, not only the touched s
 1. `code-reviewer`, with the base branch and the goal of the change, unless the change is docs-only or text-only.
 2. Each of the project's extra reviewers whose trigger matches, at any rating and on a docs-only or text-only change too.
 3. Above Sm + Lo, `po-reviewer` (mode `acceptance`), with the issue ID, the rating, the base branch and the checks run with their output.
+
+When Codex wrote part of the change or gave a required review, the "Claude recheck" in "Reviewers" comes before the merge; for advice on a Hi branch or when stuck, see [Extra Codex review](../../claude/workflow/threads.md#extra-codex-review).
 
 Check each finding against the code. Fix the ones that hold. For one that does not, change no code: give the reviewer the evidence in the next round and note it in the PR. After a fix, run every check again, not only the one that failed, then run that reviewer again. "Reviewers" says what must be fixed and when to stop and report to Filipe; name the trigger when you stop.
 
