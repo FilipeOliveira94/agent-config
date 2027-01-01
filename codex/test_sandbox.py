@@ -19,9 +19,24 @@ DENIED = (
     ANDON + "/andon.db.bak-1",
     ANDON + "/andon.db.bak-moved-1/andon.db",
     ANDON + "/evening/report.txt",
+    "Downloads/folder/fixture.pdf",
+    "Download/fixture.pdf",
+    "Transferências/fixture.pdf",
+    "Transferencias/fixture.pdf",
+    ".mozilla/firefox/profile/cookies.sqlite",
+    ".config/mozilla/firefox/profile/cookies.sqlite",
+    ".cache/mozilla/firefox/profile/fixture",
+    "snap/firefox/common/.mozilla/firefox/profile/cookies.sqlite",
+    ".config/google-chrome/Default/Cookies",
+    ".cache/google-chrome/Default/fixture",
+    ".config/chromium/Default/Cookies",
+    ".cache/chromium/Default/fixture",
+    "snap/chromium/common/chromium/Default/Cookies",
 )
-# Next to the denied ones, and needed: the spending count, and the Git hooks every repo uses.
-READABLE = (INCIDENTS + "/spending.jsonl", ANDON + "/hours/hours.py")
+# Next to the denied ones, and needed: the spending count, the Git hooks every repo uses,
+# and the separate profile of a headless Chrome.
+READABLE = (INCIDENTS + "/spending.jsonl", ANDON + "/hours/hours.py",
+            ".config/google-chrome-headless/fixture", "Documents/fixture")
 
 CHECK = """
 from pathlib import Path
@@ -77,6 +92,11 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "allowed: []")
         self.assertEqual((self.work / "output").read_text(), "ok")
+
+    def test_missing_folders_are_not_created(self):
+        result = self.sandbox("/usr/bin/true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({path.name for path in self.home.iterdir()}, {"config", "work"})
 
     def test_andon_git_hook_still_refuses_a_commit(self):
         """Git skips a hook it cannot reach, so denying Andon's whole folder would turn its guard off."""

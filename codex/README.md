@@ -23,8 +23,25 @@ Besides credentials and workspace `.env` files, the profile denies these:
 | `~/.local/share/pipeline-oncall-agent/heldout` | The kept-aside benchmark incidents, which no agent may read | `spending.jsonl` next to it |
 | `~/.config/odp` | Trino passwords of open-data-platform and governed-metrics-mcp | Nothing |
 | `~/.local/share/andon/andon.db*` and `~/.local/share/andon/evening` | Andon's database, its backups and its evening report | `hours/`, Andon's installed programs |
+| `~/Downloads`, `~/Download`, `~/Transferências`, `~/Transferencias` | Whatever was downloaded, such as a real bank statement | Nothing |
+| The Firefox, Chrome and Chromium folders in `~/.config`, `~/.cache`, `~/.mozilla` and `~/snap` | Signed-in sessions and saved pages, which can show aconta's real figures | The separate profiles of headless Chrome and Chrome for Testing |
 
 Never deny all of `~/.local/share/andon`. Git's global hooks are in `hours/git-hooks`, and Git skips a hook it cannot read with only a hint. The working-hours check and each repo's own hooks would then be off. Codex 0.180.0 does not reopen `hours/` with a narrower `read` rule. `test_sandbox.py` covers this.
+
+Use plain paths for folders, not wildcards. In Codex 0.180.0 a wildcard that matches a folder leaves its files readable, and one that matches the files (`/**`) adds sandbox arguments for each of them. With 5,000 files no command could start.
+
+**Windows folders are not in the profile.** Their path has the Windows user name, and Filipe's PC does not mount the Windows disk. Under WSL, or with that disk mounted, add a line for each of these that exists, with the real path:
+
+```toml
+"/mnt/c/Users/<name>/Downloads" = "deny"
+"/mnt/c/Users/<name>/OneDrive" = "deny"
+"/mnt/c/Users/<name>/AppData/Local/Google/Chrome/User Data" = "deny"
+"/mnt/c/Users/<name>/AppData/Local/Microsoft/Edge/User Data" = "deny"
+"/mnt/c/Users/<name>/AppData/Local/Mozilla" = "deny"
+"/mnt/c/Users/<name>/AppData/Roaming/Mozilla" = "deny"
+```
+
+A company OneDrive folder has a longer name, such as `OneDrive - <company>`.
 
 What no longer works in a guarded session, with or without an approval. In the source of Codex 0.180.0 an approved command keeps the denies; this was read, not tried in a live session. Use a Claude session or ask Filipe, and never move or copy the files to get past a deny.
 
@@ -32,13 +49,15 @@ What no longer works in a guarded session, with or without an approval. In the s
 - **open-data-platform:** `make trino-auth` and every target that depends on it: the ones that start or use Spark, Trino or Airflow.
 - **governed-metrics-mcp:** whatever logs in to the real Trino from the shell: the server, `make export-sample`, `evals/check_answers.py`, `evals/run.py full` and the `integration` tests. Registered as an MCP server, it runs outside the sandbox and still reads its password.
 - **Andon:** the installed `andon` command when it uses the real database, such as `andon ask`. `andon may-merge` and a checkout with `--db <test file>` do not use it.
+- **Any project:** reading a file in the downloads folder (Filipe can attach it in the chat or put it in the project), and starting a browser on Filipe's own profile.
 
 What the denies do not stop:
 
 - **A session without the profile.** Full access has no filesystem isolation, and an older `sandbox_mode` setting replaces the profile. T3 sessions may not apply it: verify there separately.
 - **The hook alone.** The adapter has no rule for these folders, so where only the hook runs, nothing blocks a read.
 - **A program outside the sandbox** that opens the files, such as an MCP server, a local service or a container.
-- **Copies elsewhere,** such as a home backup, a folder named in `ODP_TRINO_SECRETS_DIR`, `GOVERNED_METRICS_TRINO_DIR` or `GMM_TRINO_SECRETS_DIR`, the target of a symlink, or text already in a transcript.
+- **Copies elsewhere,** such as a home backup, the trash, a synced cloud drive, a folder named in `ODP_TRINO_SECRETS_DIR`, `GOVERNED_METRICS_TRINO_DIR` or `GMM_TRINO_SECRETS_DIR`, the target of a symlink, or text already in a transcript.
+- **Other browsers,** T3's preview browser included, and mail programs. Another browser needs its own lines.
 - **A database file that Andon replaces or adds while a command runs.** That command can read it. The next command cannot.
 
 ## Update an installed profile
@@ -53,10 +72,10 @@ The profile in the Codex home is a copy, so a merge here does not change it. In 
 6. Check it. This opens none of the files:
 
    ```sh
-   codex -p guarded sandbox -- bash -c 'for p in ~/.local/share/pipeline-oncall-agent/heldout ~/.config/odp ~/.local/share/andon/andon.db; do test -r "$p" && echo "READABLE $p" || echo "blocked $p"; done; test -x ~/.local/share/andon/hours/git-hooks/pre-commit && echo "Git hooks reachable"'
+   codex -p guarded sandbox -- bash -c 'for p in ~/.local/share/pipeline-oncall-agent/heldout ~/.config/odp ~/.local/share/andon/andon.db ~/Downloads ~/.config/google-chrome ~/.config/mozilla ~/snap/firefox; do test -r "$p" && echo "READABLE $p" || echo "blocked $p"; done; test -x ~/.local/share/andon/hours/git-hooks/pre-commit && echo "Git hooks reachable"'
    ```
 
-   It must print `blocked` three times, then `Git hooks reachable`. A folder that does not exist also prints `blocked`.
+   It must print `blocked` seven times, then `Git hooks reachable`. A folder that does not exist also prints `blocked`.
 7. Restart open Codex sessions started with `codex -p guarded`. Run the same `test -r` loop inside a T3 Codex thread, without the `codex` prefix. If it prints `READABLE`, T3 does not apply the profile, and these folders are open there.
 
 ## Skills and reviews

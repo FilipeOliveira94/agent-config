@@ -22,6 +22,22 @@ approval_policy = "on-request"
 "~/.local/share/andon/andon.db*" = "deny"
 "~/.local/share/andon/andon.db*/**" = "deny"
 "~/.local/share/andon/evening" = "deny"
+# Downloads: a real bank statement can be here. Plain paths, not wildcards: a
+# wildcard adds one sandbox argument per file, and a big folder stops every command.
+"~/Downloads" = "deny"
+"~/Download" = "deny"
+"~/Transferências" = "deny"
+"~/Transferencias" = "deny"
+# Browser profiles and caches: signed-in sessions and saved pages.
+"~/.mozilla" = "deny"
+"~/.config/mozilla" = "deny"
+"~/.cache/mozilla" = "deny"
+"~/snap/firefox" = "deny"
+"~/.config/google-chrome" = "deny"
+"~/.cache/google-chrome" = "deny"
+"~/.config/chromium" = "deny"
+"~/.cache/chromium" = "deny"
+"~/snap/chromium" = "deny"
 
 [permissions.guarded.filesystem.":workspace_roots"]
 "." = "write"
