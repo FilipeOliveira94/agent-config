@@ -75,9 +75,9 @@ Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/m
 
 The merge rule is a guard rail against mistakes, not a security boundary. What it closes and what it does not:
 
-- **Closed for a typed merge, by the merge check:** a PR whose risk is above what the project's level allows, a commit that is not the PR's last one, and a hand-moved `origin/main` ref (`git update-ref`), because the merge check reads GitHub.
-- **Closed by the thread's start folder:** a thread that `cd`s into the batch-mode main checkout, and a merge from a clone. The hook checks where the thread started, not which thread it is.
-- **Not closed:** it does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, or a command assembled entirely from variables or encoded strings. Any agent that can edit `~/.claude` can also remove the hook.
+- **Closed for a typed merge, by the merge check:** a PR whose risk, as the merge check rates it, is above what the project's level allows, a commit that is not the PR's last one, and a hand-moved `origin/main` ref (`git update-ref`), because the merge check reads GitHub.
+- **Closed by the thread's start folder:** a thread that `cd`s into the batch-mode main checkout or into a clone. The merge check refuses a thread that started in a clone.
+- **Not closed:** the hook checks where the thread started, not which thread it is. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, or a command assembled entirely from variables or encoded strings. Any agent that can edit `~/.claude` can also remove the hook.
 
 The open gaps are not accepted. A separate GitHub account for agents could close them, and Filipe has not decided on it (#58; "Not stopped yet" in `docs/SECURITY.md`).
 

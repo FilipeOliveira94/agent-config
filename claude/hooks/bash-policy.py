@@ -1026,7 +1026,7 @@ ANSWERS = [
     (f"sys.stdout.write({YES!r})", "deny", "no clear"),                              # cut off before the line ends
     (f"sys.stdout.buffer.write(b'\\xff' + {YES!r}.encode() + b'\\n')", "deny", "no clear"),
     ("sys.stdout.buffer.write(b'refused: \\xff\\n'); sys.exit(1)", "deny", "refused: "),
-    (f"print({YES!r}, flush=True); time.sleep(20)", "deny", "in time"),              # a yes, but it does not end
+    (f"print({YES!r}, flush=True); time.sleep(60)", "deny", "in time"),              # a yes, but it does not end
 ]
 
 
@@ -1168,10 +1168,10 @@ def batch_tests():
         for code, want, shown in ANSWERS:
             n += 1
             answer(code)
-            MERGE_SECONDS, began = 2 if "sleep" in code else 50, time.monotonic()
+            MERGE_SECONDS, began = 6 if "sleep" in code else 50, time.monotonic()    # git calls count too
             got, why = decide(ok, {"cwd": main})
             calls = asked()
-            if got != want or shown not in why or calls != once or time.monotonic() - began > 10:
+            if got != want or shown not in why or calls != once or time.monotonic() - began > 30:
                 bad += 1
                 print(f"FAIL want {want} ({shown}) got {got} ({why}), asked {calls}: merge check {code!r}")
         # no merge check, or no time left to ask it

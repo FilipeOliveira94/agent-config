@@ -38,7 +38,7 @@ The issue thread sends the coordinator one line: the PR, its risk as seen at the
 The Claude coordinator merges with the one command in "Batch mode" in `workflow.md`. The hook then asks Andon's installed merge check, which can take up to 50 seconds.
 
 - Take the commit from the same look that showed the checks green: `gh pr view <n> --json headRefOid,baseRefName,statusCheckRollup`. GitHub refuses the merge when someone pushed after that.
-- A refusal gives its reason. Fix what it names, or hand the PR to Filipe. When it cannot tell or gives no answer, try once more, then tell Filipe. Never merge another way.
+- A refusal gives its reason. Have the issue thread fix what it names, such as a missing rating or a branch behind `main`. Never lower or reword a rating to get a yes: a refusal for the PR's risk goes to Filipe. When it cannot tell or gives no answer, try once more, then tell Filipe. Never merge another way.
 - A yes does not say that the PR is ready. "Merge handoff", the reviews and, at level 3, the evidence and the independent check are still the coordinator's to read.
 
 ## Ending it
