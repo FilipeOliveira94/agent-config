@@ -17,16 +17,18 @@ On an internal error it asks; a command that mentions a PR merge is denied.
 - Gmail, Calendar, Drive, Sheets, Claude Docs and artifact tools: reading and drafting are allowed, everything
   else asks, so a tool added later asks too (`connected`).
 
-2026-12-11: batch mode. A project's batch-mode coordinator may run `gh pr merge <n> --merge`, alone, from
+2027-01-01: the coordinator's merge names its commit, `gh pr merge <n> --merge --match-head-commit <commit>`, and
+after every check below the hook asks Andon's installed merge check about that PR and commit (`ask_merge_check`).
+Only its exact yes allows. It reads the PR's risk, the project's level and its rules from GitHub, so a hand-moved
+origin ref or a clone gets no yes. The thread must have started in the main checkout.
+
+2026-12-11: batch mode. A project's batch-mode coordinator may run that one command, alone, from
 the project's main checkout on main/master, when AGENTS.md on origin/<branch> has a `- **Batch mode` line in
 its "Agent workflow" section ("Batch mode" in ~/.agents/claude/workflow.md). Every other merge (subagents,
 worktrees, other flags, gh api merges, merge-queue, merges hidden in quotes or heredocs) is denied, and this
 rule fails closed. The settings.json deny `Bash(gh pr merge*)` is gone again (a settings deny beats this
-allow), so this hook is the only guard on Bash merges. It cannot see a PR's risk: merging only Lo and Med
-PRs is the coordinator's rule, not this hook's. Not covered: gh aliases, scripts or make targets that merge,
-a `gh api graphql -F query=@file`, a command built entirely from variables or encoded strings, a hand-moved
-origin ref, a main-session thread that cds into the batch-mode main checkout, and an agent that clones a
-batch-mode repo to merge from the clone.
+allow), so this hook is the only guard on Bash merges. Not covered: gh aliases, scripts or make targets that
+merge, a `gh api graphql -F query=@file`, and a command built entirely from variables or encoded strings.
 (2026-12-10: rush mode, the earlier form of this allowance, was removed.)
 
 2026-12-07: cut false positives found in T3 approval data (previous version: .bak-20261207):
@@ -259,11 +261,15 @@ MERGE_API = re.compile(r'/pulls/[^/\s]+/merge\b|mergePullRequest|enablePullReque
 # each `pr` word and the rest of its segment; the first token after its flags is gh's subcommand
 PR_REST = re.compile(r'\bpr\b(?=([^;&|\n]*))')     # lookahead, so a `pr` nested in another's rest is found too
 # spaces and tabs only between the words (a newline would split it into two commands); ASCII digits only
-MERGE_OK = re.compile(r'[ \t]*gh[ \t]+pr[ \t]+merge[ \t]+(?:[0-9]+[ \t]+--merge|--merge[ \t]+[0-9]+)[ \t\r\n]*',
-                      re.ASCII)
-MERGE_WHY = ("PR merge (only Filipe merges; a project's batch-mode coordinator may run `gh pr merge <n> --merge` "
-             "from its main checkout while origin's AGENTS.md has a Batch mode line. Text that only mentions "
-             "a merge counts too: pass it in a file)")
+MERGE_OK = re.compile(r'[ \t]*gh[ \t]+pr[ \t]+merge[ \t]+([1-9][0-9]*)[ \t]+--merge[ \t]+--match-head-commit[ \t]+'
+                      r'([0-9a-f]{40})[ \t\n]*', re.ASCII)
+MERGE_FORM = "`gh pr merge <n> --merge --match-head-commit <commit>`"
+# Andon's installed merge check. It finds the project and the thread itself, from the running programs.
+MERGE_CHECK = os.path.expanduser("~/.local/share/andon/hours/andon.py")
+MERGE_SECONDS = 50                                  # for the whole merge rule; settings.json gives the hook 60
+MERGE_WHY = (f"PR merge (only Filipe merges; a project's batch-mode coordinator may run {MERGE_FORM} "
+             "from its main checkout while origin's AGENTS.md has a Batch mode line and the merge check says yes. "
+             "Text that only mentions a merge counts too: pass it in a file)")
 AGENT_WORKFLOW = re.compile(r'^(#{1,6})\s+Agent workflow\b')
 HEADING = re.compile(r'^(#{1,6})\s')
 BATCH_LINE = re.compile(r'^\s*-\s+\*\*Batch mode\b')
@@ -329,12 +335,33 @@ def batch_mode_line(agents_md):
     return False
 
 
+def ask_merge_check(number, commit, seconds):
+    """(allowed, why), from the installed merge check. Only exit 0 with exactly the line `allowed <owner>/<repo>
+    <number> <commit>` is a yes. Exit 1 or 2 with one line gives its reason."""
+    import subprocess
+    if seconds <= 0:
+        return False, "no time left to ask the merge check"
+    try:
+        r = subprocess.run(["/usr/bin/python3", "-I", MERGE_CHECK, "may-merge", "--hook", number, commit],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return False, "the merge check did not answer in time"
+    if r.returncode == 0 and re.fullmatch(rb"allowed [\w.-]+/[\w.-]+ %b %b\n" % (number.encode(), commit.encode()), r.stdout):
+        return True, "batch-mode coordinator merge, allowed by the merge check"
+    reason = re.fullmatch(rb"((?:refused|cannot tell): [^\n]+)\n", r.stdout)
+    if r.returncode in (1, 2) and reason:
+        return False, reason[1].decode(errors="replace")
+    return False, f"the merge check gave no clear answer (exit code {r.returncode})"
+
+
 def batch_merge(raw_cmd, ctx):
-    """(allowed, why). Only `gh pr merge <n> --merge`, typed alone by the main session (not a subagent),
-    from a project's main checkout on main/master whose AGENTS.md on origin's branch has a Batch mode line.
+    """(allowed, why). Only MERGE_FORM, typed alone by the main session (not a subagent) of a thread that started in
+    the project's main checkout, from there, on main/master, when AGENTS.md on origin's branch has a Batch mode line
+    and the merge check says yes to that PR and commit.
     The line is read from origin/<branch>, so a local, unpushed commit cannot turn batch mode on.
-    Any error denies."""
-    import os
+    The merge check is asked last, because it cannot see a subagent. Any error denies."""
+    import time
+    give_up = time.monotonic() + MERGE_SECONDS
     try:
         if not isinstance(ctx, dict):
             return False, "no hook context"
@@ -342,20 +369,27 @@ def batch_merge(raw_cmd, ctx):
             return False, "a subagent never merges"
         if ctx.get("tool_name", "Bash") != "Bash":
             return False, "only a plain Bash call merges"
-        if not MERGE_OK.fullmatch(raw_cmd):
-            return False, "only the plain command `gh pr merge <n> --merge`, alone, is allowed in batch mode"
+        typed = MERGE_OK.fullmatch(raw_cmd)
+        if not typed:
+            return False, (f"only the plain command {MERGE_FORM}, alone, is allowed in batch mode. <commit> is the "
+                           "PR's last commit, all 40 characters")
         cwd = ctx.get("cwd")
         if not isinstance(cwd, str) or not os.path.isdir(cwd):
             return False, "no working directory"
-        dirs = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split()
-        if len(dirs) != 2 or dirs[0] != dirs[1]:
+        dirs = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
+                        "--show-toplevel").splitlines()
+        if len(dirs) != 3 or dirs[0] != dirs[1]:
             return False, "not a main checkout (a worktree never merges)"
+        # Claude Code sets this to the folder the thread started in; a later `cd` does not change it
+        start = os.environ.get("CLAUDE_PROJECT_DIR", "")
+        if not os.path.isabs(start) or os.path.realpath(start) != os.path.realpath(dirs[2]):
+            return False, "this thread did not start in the project's main checkout"
         branch = _git_out(cwd, "symbolic-ref", "--short", "HEAD").strip()
         if branch not in ("main", "master"):
             return False, "the main checkout is not on main"
         if not batch_mode_line(_git_out(cwd, "show", f"refs/remotes/origin/{branch}:AGENTS.md")):
             return False, f"AGENTS.md on origin/{branch} has no Batch mode line in Agent workflow"
-        return True, "batch-mode coordinator merge"
+        return ask_merge_check(typed[1], typed[2], give_up - time.monotonic())
     except Exception as err:
         return False, f"merge check failed ({type(err).__name__})"
 
@@ -668,7 +702,8 @@ TESTS = [
 
 
 TESTS += [
-    # with no hook context (no batch-mode checkout) every merge is denied, the plain `--merge` form included
+    # with no hook context (no batch-mode checkout) every merge is denied, the coordinator's form included
+    ("gh pr merge 3 --merge --match-head-commit 0123456789abcdef0123456789abcdef01234567", "deny"),
     ("gh pr merge 3 --merge", "deny"),
     ("gh pr merge --merge 12", "deny"),
     ("gh pr merge 12 --merge --admin", "deny"),
@@ -927,11 +962,104 @@ COMMENTED = "# P\n\n## Agent workflow\n\n- **Profile:** reviewed\n<!--\n" + BATC
 RUSH_ONLY = "# P\n\n## Agent workflow\n\n- **Profile:** reviewed\n" + RUSH + "\n## Other\n"
 
 
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+FULL = f"--merge --match-head-commit {COMMIT}"
+MERGE = f"gh pr merge 12 {FULL}"
+YES = f"allowed o/r 12 {COMMIT}"
+# the allowed form, reshaped, hidden or changed: refused before the merge check is asked
+RESHAPED = [
+    # a newline, quote, substitution, variable or line continuation inside it
+    f"gh pr merge 12 --merge\n--match-head-commit {COMMIT}", f"gh pr merge 12 --merge --match-head-commit\n{COMMIT}",
+    f"gh pr merge\n12 {FULL}", f"\n{MERGE}", f"gh pr merge 12 \\\n{FULL}", f"gh pr \\\nmerge 12 {FULL}",
+    f'gh pr "merge" 12 {FULL}', f"gh pr 'merge' 12 {FULL}", f'g""h pr merge 12 {FULL}', f"gh pr $'merge' 12 {FULL}",
+    f'gh pr merge "12" {FULL}', f'gh pr merge 12 --merge --match-head-commit "{COMMIT}"',
+    f"gh pr merge 12 --merge --match-head-commit {COMMIT[:20]}''{COMMIT[20:]}",
+    "gh pr merge 12 --merge --match-head-commit $C", "gh pr merge 12 --merge --match-head-commit $(git rev-parse HEAD)",
+    "gh pr merge 12 --merge --match-head-commit `git rev-parse HEAD`", f"gh pr merge $N {FULL}",
+    f"gh${{IFS}}pr${{IFS}}merge${{IFS}}12 {FULL}", f"G=gh; $G pr merge 12 {FULL}", f"M=merge; gh pr $M 12 {FULL}",
+    f"gh pr {{merge,x}} 12 {FULL}",
+    # run by something else, or next to something else
+    f"cat <<EOF | bash\n{MERGE}\nEOF", f"bash <<'EOF'\n{MERGE}\nEOF", f'eval "{MERGE}"', f"bash -c '{MERGE}'",
+    f'echo "$({MERGE})"', f'gh pr comment 3 --body "`{MERGE}`"', f'gh pr create --body "then {MERGE}"',
+    f"echo 12 | xargs gh pr merge {FULL}", f"({MERGE})", f"{MERGE}; echo done", f"{MERGE} && echo done",
+    f"{MERGE} | cat", f"{MERGE} &", f"{MERGE} > f", f"{MERGE} # note", f"{MERGE}\n{MERGE}", f"true && {MERGE}",
+    f"env {MERGE}", f"GH_REPO=o/r {MERGE}", f"/usr/bin/{MERGE}", f"command {MERGE}",
+    # characters that only look like a space, a digit or a dash
+    MERGE.replace("12 ", "12\u00a0"), MERGE.replace("commit ", "commit\u00a0"), MERGE.replace("commit ", "commit\u2003"),
+    MERGE.replace("12 ", "12\v"), f"{MERGE}\r", f"{MERGE}\u00a0", MERGE.replace("merge 12", "merge \u0661\u0662"),
+    MERGE.replace(COMMIT, "\u0660" + COMMIT[1:]), MERGE.replace(COMMIT, "\uff10" + COMMIT[1:]),
+    MERGE.replace("--merge", "\u2014merge"),
+    # another way to name the commit
+    f"gh pr merge 12 --merge --match-head-commit {COMMIT[:39]}", f"gh pr merge 12 --merge --match-head-commit {COMMIT[:7]}",
+    f"{MERGE}0", MERGE.replace(COMMIT, COMMIT.upper()), MERGE.replace(COMMIT, "g" + COMMIT[1:]),
+    MERGE.replace(COMMIT, "HEAD"), "gh pr merge 12 --merge --match-head-commit",
+    # another flag, order or target
+    f"gh pr merge 12 --match-head-commit {COMMIT}", f"gh pr merge 12 --squash --match-head-commit {COMMIT}",
+    f"gh pr merge 12 --rebase --match-head-commit {COMMIT}", f"{MERGE} --admin", f"{MERGE} --auto",
+    f"{MERGE} --delete-branch", f"{MERGE} -d", f"{MERGE} --merge", f"{MERGE} --match-head-commit {COMMIT}",
+    f"gh pr merge 12 --merge {FULL}", f"{MERGE} -R o/r", f"gh pr merge 12 --merge --match-head-commit={COMMIT}",
+    f"gh pr merge --merge 12 --match-head-commit {COMMIT}", f"gh pr merge {FULL} 12", f"gh pr merge {FULL}",
+    f"gh pr merge 12 --match-head-commit {COMMIT} --merge", f"gh -R o/r pr merge 12 {FULL}",
+    f"gh pr -R o/r merge 12 {FULL}", f"gh pr merge https://github.com/o/r/pull/12 {FULL}",
+    f"gh pr merge abc {FULL}", f"gh pr merge 12a {FULL}", f"gh pr merge 012 {FULL}", f"gh pr merge 0 {FULL}",
+    f"gh pr merge -12 {FULL}", f"gh pr merge 12 13 {FULL}",
+]
+# what the merge check may do: (the fake's code, want, words the answer must show)
+ANSWERS = [
+    (f"print({YES!r})", "allow", ""),
+    ("print('refused: above the level')", "deny", "no clear"),                       # exit 0 without the yes
+    ("print('refused: above the level'); sys.exit(1)", "deny", "refused: above the level"),
+    ("print('cannot tell: no reply'); sys.exit(2)", "deny", "cannot tell: no reply"),
+    ("print('would be allowed, but no yes was saved'); sys.exit(3)", "deny", "no clear"),
+    *((f"print({YES!r}); sys.exit({code})", "deny", "no clear") for code in (1, 2, 3, 4)),   # the right text, another code
+    ("", "deny", "no clear"),                                                        # exit 0 and no output
+    ("sys.exit(1)", "deny", "no clear"),
+    (f"print({YES!r}, file=sys.stderr)", "deny", "no clear"),
+    ("raise RuntimeError('broken')", "deny", "no clear"),
+    (f"print({YES!r}, flush=True); os.kill(os.getpid(), 9)", "deny", "no clear"),
+    ("print('refused: a'); print('refused: b'); sys.exit(1)", "deny", "no clear"),
+    *((f"print({text!r})", "deny", "no clear") for text in (
+        f"{YES}\n{YES}", f"{YES}\n", f"\n{YES}", f"x\n{YES}", f"{YES} ", f" {YES}", f"{YES} x", f"{YES}\r", YES.upper(),
+        "allowed", f"allowed 12 {COMMIT}", f"allowed o/r/x 12 {COMMIT}", f"allowed  o/r 12 {COMMIT}", f"not {YES}",
+        f"allowed o/r 13 {COMMIT}", f"allowed o/r 012 {COMMIT}", f"allowed o/r 12 {COMMIT[::-1]}",
+        f"allowed o/r 12 {COMMIT[:7]}", f"allowed o/r \u0661\u0662 {COMMIT}")),
+    (f"sys.stdout.write({YES!r})", "deny", "no clear"),                              # cut off before the line ends
+    (f"sys.stdout.buffer.write(b'\\xff' + {YES!r}.encode() + b'\\n')", "deny", "no clear"),
+    ("sys.stdout.buffer.write(b'refused: \\xff\\n'); sys.exit(1)", "deny", "refused: "),
+    (f"print({YES!r}, flush=True); time.sleep(20)", "deny", "in time"),              # a yes, but it does not end
+]
+
+
 def batch_tests():
-    """Merge rule against throwaway repos: (command, hook input, want)."""
-    import os, tempfile
+    """Merge rule against throwaway repos and a fake merge check, never the installed one: (command, hook input, want)."""
+    import os, tempfile, time
+    global MERGE_CHECK, MERGE_SECONDS
     bad = n = 0
+    saved = MERGE_CHECK, MERGE_SECONDS, os.environ.get("CLAUDE_PROJECT_DIR")
     with tempfile.TemporaryDirectory() as root:
+        MERGE_CHECK, log = os.path.join(root, "fake.py"), os.path.join(root, "asked")
+
+        def answer(code):
+            with open(MERGE_CHECK, "w") as f:
+                f.write(f"import json, os, sys, time\nwith open({log!r}, 'a') as f:\n"
+                        f"    f.write(json.dumps(sys.argv[1:]) + '\\n')\n{code}\n")
+
+        def asked():
+            """What reached the merge check since the last look."""
+            if not os.path.exists(log):
+                return []
+            with open(log) as f:
+                calls = [json.loads(line) for line in f]
+            os.remove(log)
+            return calls
+
+        def started_in(folder):
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+            if isinstance(folder, str):
+                os.environ["CLAUDE_PROJECT_DIR"] = folder
+
+        once = [["may-merge", "--hook", "12", COMMIT]]
+        answer(f"print({YES!r})")
         main = _repo(root, "proj", ACONTA_LIKE)
         wt = os.path.join(root, "proj-wt")
         _git(main, "worktree", "add", "-q", "-b", "feat/x", wt)
@@ -947,11 +1075,13 @@ def batch_tests():
         master = _repo(root, "master", ACONTA_LIKE, branch="master")
         plain = os.path.join(root, "plain")
         os.makedirs(plain)
-        ok = "gh pr merge 12 --merge"
+        ok = MERGE
         cases = [
             (ok, {"cwd": main}, "allow"),
-            ("gh pr merge --merge 12", {"cwd": main}, "allow"),
-            ("  gh pr merge 12 --merge\n", {"cwd": main}, "allow"),
+            (f"  {MERGE}\n", {"cwd": main}, "allow"),
+            ("gh pr merge 12 --merge", {"cwd": main}, "deny"),          # the old form, without a commit
+            ("gh pr merge --merge 12", {"cwd": main}, "deny"),
+            ("  gh pr merge 12 --merge\n", {"cwd": main}, "deny"),
             (ok, {"cwd": h2}, "allow"),
             (ok, {"cwd": master}, "allow"),
             (ok, {"cwd": wt}, "deny"),                        # an issue thread's worktree
@@ -965,6 +1095,7 @@ def batch_tests():
             (ok, {"cwd": dev}, "deny"),                       # main checkout not on main
             (ok, {"cwd": main, "agent_id": "a1", "agent_type": "general-purpose"}, "deny"),
             (ok, {"cwd": main, "agent_type": "code-reviewer"}, "deny"),
+            (ok, {"cwd": main, "agent_id": "a1"}, "deny"),
             (ok, {"cwd": plain}, "deny"),
             (ok, {"cwd": os.path.join(root, "missing")}, "deny"),
             (ok, {"cwd": 12}, "deny"),
@@ -990,6 +1121,7 @@ def batch_tests():
             ("gh -R o/r pr merge 12 --merge", {"cwd": main}, "deny"),
             ("gh pr merge https://github.com/o/r/pull/12 --merge", {"cwd": main}, "deny"),
             (f"cd {main} && gh pr merge 12 --merge", {"cwd": wt}, "deny"),
+            (f"cd {main} && {MERGE}", {"cwd": wt}, "deny"),
             ("GH_REPO=o/r gh pr merge 12 --merge", {"cwd": main}, "deny"),
             ("gh pr merge 12 --merge; echo done", {"cwd": main}, "deny"),
             ("gh pr merge 12 --merge && echo done", {"cwd": main}, "deny"),
@@ -998,12 +1130,60 @@ def batch_tests():
         ]
         # every hidden or reshaped merge is denied, even from the batch-mode checkout (lesson L206)
         cases += [(cmd, {"cwd": main}, "deny") for cmd, want in HIDDEN if want == "deny"]
-        for cmd, ctx, want in cases:
+        cases += [(cmd, {"cwd": main}, "deny") for cmd in RESHAPED]
+        # the thread started in the folder it is in now, unless the case names another one
+        clone, sub, link = os.path.join(root, "clone"), os.path.join(main, "sub"), os.path.join(root, "link")
+        _git(root, "clone", "-q", main + ".git", clone)
+        os.makedirs(sub)
+        os.symlink(main, link)
+        moved, on_main = _repo(root, "moved", ACONTA_LIKE), os.path.join(root, "on-main")
+        _git(moved, "checkout", "-q", "-b", "feat/y")
+        _git(moved, "worktree", "add", "-q", on_main, "main")
+        cases.append((ok, {"cwd": on_main}, "deny"))           # a worktree, even on main
+        here = os.getcwd()
+        os.chdir(main)                                         # so an empty or relative start folder would fit
+        cases = [(cmd, ctx, ctx.get("cwd") if isinstance(ctx, dict) else main, want) for cmd, ctx, want in cases]
+        cases += [(ok, {"cwd": cwd}, start, want) for cwd, start, want in (
+            (sub, main, "allow"), (main, link, "allow"), (link, main, "allow"),
+            (main, wt, "deny"),                               # a worktree thread that moved into the main checkout
+            (clone, main, "deny"), (main, clone, "deny"),     # a clone, moved into or out of
+            (main, other, "deny"), (main, sub, "deny"), (main, root, "deny"), (main, plain, "deny"),
+            (main, None, "deny"), (main, "", "deny"), (main, ".", "deny"), (main, os.path.join(root, "missing"), "deny"))]
+        for cmd, ctx, start, want in cases:
             n += 1
+            started_in(start)
             got, why = decide(cmd, ctx)
-            if got != want:
+            calls = asked()
+            if got != want or calls != (once if want == "allow" else []):
                 bad += 1
-                print(f"FAIL want {want} got {got} ({why}): {cmd!r} ctx={ctx}")
+                print(f"FAIL want {want} got {got} ({why}), asked {calls}: {cmd!r} ctx={ctx} start={start}")
+        started_in(main)
+        # the refusal of the old form gives the new one
+        n += 1
+        why = decide("gh pr merge 12 --merge", {"cwd": main})[1]
+        if "gh pr merge <n> --merge --match-head-commit <commit>" not in why:
+            bad += 1
+            print(f"FAIL the old form's refusal does not give the new form: {why}")
+        # only the merge check's exact yes allows
+        for code, want, shown in ANSWERS:
+            n += 1
+            answer(code)
+            MERGE_SECONDS, began = 2 if "sleep" in code else 50, time.monotonic()
+            got, why = decide(ok, {"cwd": main})
+            calls = asked()
+            if got != want or shown not in why or calls != once or time.monotonic() - began > 10:
+                bad += 1
+                print(f"FAIL want {want} ({shown}) got {got} ({why}), asked {calls}: merge check {code!r}")
+        # no merge check, or no time left to ask it
+        answer(f"print({YES!r})")
+        fake = MERGE_CHECK
+        for MERGE_CHECK, MERGE_SECONDS in ((os.path.join(root, "gone.py"), 50), (root, 50), (fake, 0)):
+            n += 1
+            got, why = decide(ok, {"cwd": main})
+            if got != "deny" or asked():
+                bad += 1
+                print(f"FAIL want deny got {got} ({why}): merge check {MERGE_CHECK} in {MERGE_SECONDS} s")
+        MERGE_CHECK, MERGE_SECONDS = fake, 50
         # the hook entry point: a full input from the batch-mode checkout allows; the same from a worktree
         # or a subagent denies
         for ctx, want in [({"cwd": main}, "allow"), ({"cwd": wt}, "deny"),
@@ -1012,9 +1192,13 @@ def batch_tests():
                           ({"cwd": main, "agent_id": "a1", "agent_type": "general-purpose"}, "deny")]:
             n += 1
             got = handle(json.dumps({"tool_name": "Bash", "tool_input": {"command": ok}, **ctx}))
-            if (got and got[0]) != want:
+            calls = asked()
+            if (got and got[0]) != want or calls != (once if want == "allow" else []):
                 bad += 1
-                print(f"FAIL want {want} got {got}: handle ctx={ctx}")
+                print(f"FAIL want {want} got {got}, asked {calls}: handle ctx={ctx}")
+        started_in(saved[2])
+        os.chdir(here)
+    MERGE_CHECK, MERGE_SECONDS = saved[:2]
     return n, bad
 
 
@@ -1269,6 +1453,8 @@ def mode_tests():
 
 
 def self_test():
+    global MERGE_CHECK
+    MERGE_CHECK = "/nonexistent/merge-check.py"           # no test ever asks the installed one
     bad = 0
     for cmd, want in TESTS:
         got, why = decide(cmd)

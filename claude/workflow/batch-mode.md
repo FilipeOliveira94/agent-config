@@ -33,9 +33,17 @@ A plan that stops ("What the rating decides" and the project's `Plan stops` line
 
 The issue thread sends the coordinator one line: the PR, its risk as seen at the end, each check with its state, each reviewer's verdict, and a pending Claude recheck when there is one. Outside level 3, the coordinator hands Hi PRs to Filipe.
 
+## The merge
+
+The Claude coordinator merges with the one command in "Batch mode" in `workflow.md`. The hook then asks Andon's installed merge check, which can take up to 50 seconds.
+
+- Take the commit from the same look that showed the checks green: `gh pr view <n> --json headRefOid,baseRefName,statusCheckRollup`. GitHub refuses the merge when someone pushed after that.
+- A refusal gives its reason. Fix what it names, or hand the PR to Filipe. When it cannot tell or gives no answer, try once more, then tell Filipe. Never merge another way.
+- A yes does not say that the PR is ready. "Merge handoff", the reviews and, at level 3, the evidence and the independent check are still the coordinator's to read.
+
 ## Ending it
 
-Batch mode ends when a merged PR removes the line and the project's main checkout fetches it. Until that fetch, the hook still allows the coordinator's merge.
+Batch mode ends when a merged PR removes the line. The merge check reads `main` on GitHub, so it refuses from then on.
 
 ## Claude quota fallback
 

@@ -44,7 +44,7 @@ Keep the clone at `~/.agents`, on `main`; the links point into its working tree,
 
 ### Hooks
 
-`~/.claude/settings.json` registers the hook as a `PreToolUse` command (`/home/<you>/.claude/hooks/bash-policy.py`, `"timeout": 10`, `"onFailure": "block"`) with the matcher below. The `^(…)$` matters: without it Claude Code matches the pattern anywhere in a tool's name.
+`~/.claude/settings.json` registers the hook as a `PreToolUse` command (`/home/<you>/.claude/hooks/bash-policy.py`, `"timeout": 60`, `"onFailure": "block"`) with the matcher below. Only a coordinator's merge needs that long: the merge check reads GitHub, and the hook refuses by itself after 50 seconds. The `^(…)$` matters: without it Claude Code matches the pattern anywhere in a tool's name.
 
 ```text
 ^(Bash|Monitor|Artifact.*|mcp__claude_ai_.*|mcp__claude-artifacts__.*)$
@@ -56,7 +56,11 @@ If every Bash, Monitor, artifact or connected-tool call is refused with `blockin
 
 `install.sh` does not add that entry, and the only permissions it can add are the token rules in `permissions.ask` (below). The other steps are by hand.
 
-In Claude Code sessions, PR merges are decided by the hook alone, so `settings.json` must not deny `Bash(gh pr merge*)`: a settings deny wins over the hook's allow and would block a batch-mode coordinator. It does deny the T3 MCP merge tool, which the Bash hook never sees. The hook allows one merge form, `gh pr merge <n> --merge` typed alone by a batch-mode coordinator ("Batch mode" in `workflow.md`), and denies every other, including the reshaped and hidden ones (`gh api` merges, merge-queue, merges in quotes or heredocs) and any command whose text only mentions a merge. One-time setup, on a machine where the hook was a plain file:
+In Claude Code sessions, PR merges are decided by the hook alone, so `settings.json` must not deny `Bash(gh pr merge*)`: a settings deny wins over the hook's allow and would block a batch-mode coordinator. It does deny the T3 MCP merge tool, which the Bash hook never sees. The hook allows one merge form, `gh pr merge <n> --merge --match-head-commit <commit>` typed alone by a batch-mode coordinator ("Batch mode" in `workflow.md`), and denies every other, including the reshaped and hidden ones (`gh api` merges, merge-queue, merges in quotes or heredocs) and any command whose text only mentions a merge.
+
+After its own checks the hook asks Andon's installed merge check (`~/.local/share/andon/hours/andon.py may-merge --hook <n> <commit>`) about that PR and commit. Only exit 0 with exactly the line `allowed <owner>/<repo> <n> <commit>` is a yes. A refusal, an error, no answer, any other answer or a PC without Andon means no merge, and the hook shows the reason when there is one. Filipe's own merges do not pass through the hook.
+
+One-time setup, on a machine where the hook was a plain file:
 
 1. Pull `main` into `~/.agents`.
 2. `mv ~/.claude/hooks/bash-policy.py ~/.claude/hooks/bash-policy.py.bak-$(date +%Y%m%d)`, then `~/.agents/install.sh`; it prints `linked …/hooks/bash-policy.py`.
@@ -65,11 +69,17 @@ In Claude Code sessions, PR merges are decided by the hook alone, so `settings.j
 
 The hook runs on every matching call, so open sessions use the new file at once. Restart a session (the batch-mode coordinator in particular) to load the changed `settings.json`.
 
-Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/main` (or `origin/master`) ref has a `- **Batch mode` line in its "Agent workflow" section. The hook reads that local ref, so after the PR that removes the line merges, the allowance lasts until that main checkout fetches: pull (or fetch) it.
+Batch mode is on in a project while `AGENTS.md` on its main checkout's `origin/main` (or `origin/master`) ref has a `- **Batch mode` line in its "Agent workflow" section. The hook reads that local ref and the merge check reads `main` on GitHub. Both must have the line, so the allowance ends when the PR that removes it merges.
 
 `permissions.ask` in `~/.claude/settings.json` is a backstop for when the hook is not registered, and it beats the hook's allow. Keep there the connected tools that always send, share or delete, and the seven `gh` and `git credential` rules in `claude/settings.fragment.json`, which ask before the usual commands that print the GitHub token. The hook allows those commands, so these rules are the only thing that asks. They do not catch every way to read the token (`docs/SECURITY.md`). `install.sh` adds them only when `permissions.ask` does not exist yet; otherwise add them by hand. `install.sh` never writes `permissions.deny`: on a new install, add by hand a `Read(...)` rule for each secret location: `~/.ssh/**`, `~/.aws/**`, `~/.config/gh/**`, `~/.claude/.credentials.json`, T3's own keys (`~/.t3/userdata/secrets/*.bin`), Codex's sign-in file (`~/.codex/auth.json`) and the `.env` files. Leave out `Bash(crontab*)`, `Bash(docker volume rm*)` and `Bash(dd *)`: they would ask again about calls the hook allows.
 
-The merge rule is a guard rail against mistakes, not a security boundary. It cannot see a PR's risk: which PRs may merge (Lo and Med, or Hi in a level 3 project) is the coordinator's rule, and a Hi PR merged by mistake is not blocked. It does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, a command assembled entirely from variables or encoded strings, a hand-moved `origin/main` ref (`git update-ref`), a main-session thread that `cd`s into the batch-mode main checkout (the hook checks where the command runs, not which thread runs it), or an agent that clones a batch-mode repo and merges from the clone; any agent that can edit `~/.claude` can also remove the hook. These gaps are not accepted. A separate GitHub account for agents could close them, and Filipe has not decided on it (#58; "Not stopped yet" in `docs/SECURITY.md`).
+The merge rule is a guard rail against mistakes, not a security boundary. What it closes and what it does not:
+
+- **Closed for a typed merge, by the merge check:** a PR whose risk is above what the project's level allows, a commit that is not the PR's last one, and a hand-moved `origin/main` ref (`git update-ref`), because the merge check reads GitHub.
+- **Closed by the thread's start folder:** a thread that `cd`s into the batch-mode main checkout, and a merge from a clone. The hook checks where the thread started, not which thread it is.
+- **Not closed:** it does not see `gh` aliases, scripts or `make` targets that merge, a GraphQL query read from a file, or a command assembled entirely from variables or encoded strings. Any agent that can edit `~/.claude` can also remove the hook.
+
+The open gaps are not accepted. A separate GitHub account for agents could close them, and Filipe has not decided on it (#58; "Not stopped yet" in `docs/SECURITY.md`).
 
 ## Sandbox
 

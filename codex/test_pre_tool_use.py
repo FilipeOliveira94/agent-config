@@ -56,6 +56,7 @@ class CodexHookTests(unittest.TestCase):
 
     def test_merge_has_no_approval_path(self):
         for result in (self.bash("gh pr merge 123 --merge"),
+                       self.bash("gh pr merge 123 --merge --match-head-commit " + "0123456789" * 4),
                        self.invoke({"tool_name": "mcp__t3_code__pull_request_merge", "tool_input": {}})):
             self.assertEqual(result["permissionDecision"], "deny")
             self.assertNotIn("Ask Filipe for approval", result["permissionDecisionReason"])
